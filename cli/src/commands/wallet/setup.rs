@@ -46,7 +46,15 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     // the rail binds a request ID to its amount and refuses a retry with another one. The asset
     // is not named: the rail takes it from the server's template, or from the transaction that
     // a retried request signed before.
-    cx.confirm(&question(context.network, a.amount.as_deref()))?;
+    // The rail states what its setup signs, such as an allowance approval that moves no tokens;
+    // a rail that states nothing keeps this command's question.
+    let amount = a.amount.as_deref();
+    let asked = allowit_sdk::owner::question(
+        context.network,
+        allowit_sdk::owner::Question::Setup { amount },
+    )
+    .unwrap_or_else(|| question(context.network, amount));
+    cx.confirm(&asked)?;
     cx.out.value(&allowit_sdk::owner::setup(
         &context,
         allowit_sdk::owner::Setup {

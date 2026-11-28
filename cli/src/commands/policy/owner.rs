@@ -157,11 +157,22 @@ pub(crate) fn deploy(a: Deploy, cx: &mut Ctx) -> Result<i32> {
         }
     };
     let context = local.context(&a.session.origin);
-    cx.confirm(&deploy_question(
-        native,
-        context.network,
-        a.amount.as_deref(),
-    ))?;
+    // A Native deployment's rail states what it signs; a rail that states nothing keeps this
+    // command's question.
+    let rail_question = native
+        .then(|| {
+            allowit_sdk::owner::question(
+                context.network,
+                allowit_sdk::owner::Question::NativeDeploy {
+                    amount: a.amount.as_deref(),
+                },
+            )
+        })
+        .flatten();
+    cx.confirm(
+        &rail_question
+            .unwrap_or_else(|| deploy_question(native, context.network, a.amount.as_deref())),
+    )?;
     let network = cx.rail()?.id;
     let out = shared::deploy(
         &context,
@@ -184,10 +195,18 @@ pub(crate) fn fund(a: Fund, cx: &mut Ctx) -> Result<i32> {
     cx.out.request_id = Some(a.session.request_id.clone());
     let local = owner::load(cx, &a.session.owner_key)?;
     let document = read_input(&a.policy_file)?;
-    cx.confirm("Transfer this amount from the owner to the selected wallet")?;
+    let context = local.context(&a.session.origin);
+    // The rail states what its refill signs, such as an allowance approval that moves no
+    // tokens; a rail that states nothing keeps this command's question, a transfer.
+    let asked = allowit_sdk::owner::question(
+        context.network,
+        allowit_sdk::owner::Question::Fund { amount: &a.amount },
+    )
+    .unwrap_or_else(|| "Transfer this amount from the owner to the selected wallet".into());
+    cx.confirm(&asked)?;
     let network = cx.rail()?.id;
     let out = shared::fund(
-        &local.context(&a.session.origin),
+        &context,
         &document,
         &a.session.request_id,
         &a.amount,

@@ -51,16 +51,30 @@ fn a_setup_without_yes_names_its_network_and_reaches_no_server() {
             "{}",
             stderr(&output)
         );
-        assert!(
-            stderr(&output).contains(&format!("on {} from", rail.network)),
-            "{}",
-            stderr(&output)
-        );
-        assert!(
-            stderr(&output).contains("fund it with 20 of the wallet's asset"),
-            "{}",
-            stderr(&output)
-        );
+        // The rail's own question, where it states one; otherwise the command's, which names
+        // the network and what the setup moves.
+        match allowit_sdk::owner::question(
+            rail.network,
+            allowit_sdk::owner::Question::Setup { amount: Some("20") },
+        ) {
+            Some(asked) => assert!(
+                stderr(&output).contains(&format!("{asked}: pass --yes")),
+                "{}",
+                stderr(&output)
+            ),
+            None => {
+                assert!(
+                    stderr(&output).contains(&format!("on {} from", rail.network)),
+                    "{}",
+                    stderr(&output)
+                );
+                assert!(
+                    stderr(&output).contains("fund it with 20 of the wallet's asset"),
+                    "{}",
+                    stderr(&output)
+                );
+            }
+        }
         mock.assert_untouched();
     });
 }

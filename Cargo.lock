@@ -42,8 +42,8 @@ dependencies = [
 
 [[package]]
 name = "allowit-core"
-version = "0.19.0"
-source = "git+https://github.com/allowit-hq/allowit-core.git?rev=2631c66a47465268d160eee66c9f8d1a3c2300d5#2631c66a47465268d160eee66c9f8d1a3c2300d5"
+version = "0.19.1"
+source = "git+https://github.com/allowit-hq/allowit-core.git?rev=89232351823e9491840b807034ff436bf9385edf#89232351823e9491840b807034ff436bf9385edf"
 dependencies = [
  "libc",
  "reqwest",
@@ -66,7 +66,7 @@ dependencies = [
 [[package]]
 name = "allowit-sdk"
 version = "0.5.0"
-source = "git+https://github.com/allowit-hq/allowit-sdk.git?rev=30e2c78a12dd77a82b8394b170b451c64a2cbcf6#30e2c78a12dd77a82b8394b170b451c64a2cbcf6"
+source = "git+https://github.com/allowit-hq/allowit-sdk.git?rev=928f45c12f2037893c1b91e42cc4f54eca863be9#928f45c12f2037893c1b91e42cc4f54eca863be9"
 dependencies = [
  "allowit-core",
  "allowit-solana",
@@ -87,7 +87,7 @@ dependencies = [
 [[package]]
 name = "allowit-solana"
 version = "0.1.0"
-source = "git+https://github.com/allowit-hq/allowit-contracts-solana.git?rev=db88144e6c2734db9f005705c45a6bdbe1de8fb1#db88144e6c2734db9f005705c45a6bdbe1de8fb1"
+source = "git+https://github.com/allowit-hq/allowit-contracts-solana.git?rev=076f7b922864643fe34f3e4746146d2808ab0e1b#076f7b922864643fe34f3e4746146d2808ab0e1b"
 dependencies = [
  "allowit-core",
  "base64 0.22.1",
@@ -110,7 +110,7 @@ dependencies = [
 [[package]]
 name = "allowit-stellar"
 version = "0.4.0"
-source = "git+https://github.com/allowit-hq/allowit-contracts-stellar.git?rev=6f2b5552d4366b223064a76e79e240a2a7be7fe3#6f2b5552d4366b223064a76e79e240a2a7be7fe3"
+source = "git+https://github.com/allowit-hq/allowit-contracts-stellar.git?rev=553390abbe239d28a6ed04401db1746067ec60f9#553390abbe239d28a6ed04401db1746067ec60f9"
 dependencies = [
  "allowit-core",
  "base64 0.22.1",
