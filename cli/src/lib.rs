@@ -351,7 +351,11 @@ fn error_transactions(e: &Error) -> Vec<Vec<(&'static str, String)>> {
                     let value = item.get(key)?.as_str()?;
                     (!value.is_empty()
                         && value.len() <= 300
-                        && !value.chars().any(|c| c.is_control() || display_control(c)))
+                        && !value.chars().any(|c| {
+                            c.is_control()
+                                || display_control(c)
+                                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}')
+                        }))
                     .then(|| (key, value.to_owned()))
                 })
                 .collect::<Vec<_>>()
@@ -425,7 +429,8 @@ mod transaction_tests {
         let error = Error::uncertain("The refill is sent and not finalized yet.").with_details(json!({
             "transactions": [{"action": "refill", "transactionHash": "abc", "status": "submitted",
                 "explorer": "https://explorer.example/tx/abc\u{1b}",
-                "action ": "x", "ledger": "1"}, {"transactionHash": "def\u{202e}cba"}]
+                "action ": "x", "ledger": "1"}, {"transactionHash": "def\u{202e}cba"},
+                {"transactionHash": "ghi\u{200f}"}]
         }));
         crate::config::with_settings(&[("ALLOWIT_URL", String::new())], || {
             let mut out = Out::new(false, true, false, true);
@@ -443,6 +448,7 @@ mod transaction_tests {
             assert_eq!(value["error"]["transactions"][0]["transactionHash"], "abc");
             // A bidi override is left out of JSON too, which is written without escaping.
             assert!(!out.stderr.contains("def"), "{}", out.stderr);
+            assert!(!out.stderr.contains("ghi"), "{}", out.stderr);
             assert_eq!(value["error"]["transactions"].as_array().unwrap().len(), 1);
             assert_eq!(value["error"]["exit"], 5);
             Ok(())

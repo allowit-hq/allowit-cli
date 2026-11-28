@@ -422,8 +422,16 @@ fn profile_payees(rail: &RailInfo, profile: &Value) -> Vec<String> {
     }
     let mut found = vec![];
     lists(profile, String::new(), &mut found);
+    // Only a list that holds a malformed entry can be why the rail refuses the profile: a list
+    // whose entries all pass is not repaired and does not use up the bound.
     found
         .into_iter()
+        .filter(|at| {
+            profile
+                .pointer(at)
+                .and_then(|list| list["List"].as_array())
+                .is_some_and(|list| valid(list).len() != list.len())
+        })
         .take(MAX_PAYEE_LISTS)
         .find_map(|at| {
             let mut kept = profile.clone();
