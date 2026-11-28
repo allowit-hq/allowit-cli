@@ -274,6 +274,12 @@ fn an_active_policy_prints_import_and_payment_to_its_agent_key_only() {
                 json!([{"Addr":destination},{"Addr":wallet}]),
                 json!([{"Addr":"not-an-address"},{"Addr":destination,"Extra":1}]),
             );
+            // Other lists named like it, each with a malformed entry and placed before it in
+            // the document's order, do not hide the payees that the rail reads.
+            for n in 0..5 {
+                theirs["profile"][format!("a{n}")] =
+                    json!({"destinations": {"List": [{"Addr": "not-an-address"}]}});
+            }
             theirs["ownerWords"] = json!([
                 "Every Friday pay Ana 100.\nOnly Ana's address.",
                 "Also pay Ben 150 on Fridays.",

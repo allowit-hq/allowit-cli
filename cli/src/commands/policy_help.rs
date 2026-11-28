@@ -368,15 +368,11 @@ enum LocalAgent {
 /// The canonical param of the payees that a policy allows.
 const PAYEES: &str = "destinations";
 
-/// The most lists of payees that a profile which its rail refuses is read again with.
-const MAX_PAYEE_LISTS: usize = 4;
-
 /// The payees of `profile` as its rail reads them, in their order, each checked on its own: an
 /// entry that is not one `Addr` tag of a recipient address of the rail is left out and the
 /// others stay. The rail decides where its profile keeps its params. A rail that refuses the
-/// whole profile because of a malformed payee reads it again with only the payees that pass, at
-/// the one place where it then finds exactly those; at most [`MAX_PAYEE_LISTS`] places are
-/// tried.
+/// whole profile because of a malformed payee reads it once more, with every list of payees in
+/// the document cut to the entries that pass.
 fn profile_payees(rail: &RailInfo, profile: &Value) -> Vec<String> {
     let valid = |list: &[Value]| -> Vec<Value> {
         list.iter()
@@ -422,25 +418,19 @@ fn profile_payees(rail: &RailInfo, profile: &Value) -> Vec<String> {
     }
     let mut found = vec![];
     lists(profile, String::new(), &mut found);
-    // Only a list that holds a malformed entry can be why the rail refuses the profile: a list
-    // whose entries all pass is not repaired and does not use up the bound.
-    found
-        .into_iter()
-        .filter(|at| {
-            profile
-                .pointer(at)
-                .and_then(|list| list["List"].as_array())
-                .is_some_and(|list| valid(list).len() != list.len())
-        })
-        .take(MAX_PAYEE_LISTS)
-        .find_map(|at| {
-            let mut kept = profile.clone();
-            let list = kept.pointer_mut(&at)?;
-            let checked = valid(list["List"].as_array()?);
-            list["List"] = Value::Array(checked.clone());
-            (read(&kept)? == checked).then_some(checked)
-        })
-        .map(addresses)
+    // One copy and one read of the rail, whatever the number of lists: the rail then reads its
+    // own list, cut to the entries that pass.
+    let mut kept = profile.clone();
+    for at in found {
+        if let Some(list) = kept.pointer_mut(&at) {
+            let checked = list["List"].as_array().map(|entries| valid(entries));
+            if let Some(checked) = checked {
+                list["List"] = Value::Array(checked);
+            }
+        }
+    }
+    read(&kept)
+        .map(|list| addresses(valid(&list)))
         .unwrap_or_default()
 }
 
