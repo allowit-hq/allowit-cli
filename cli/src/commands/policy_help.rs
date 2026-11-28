@@ -368,18 +368,25 @@ enum LocalAgent {
 /// The canonical param of the payees that a policy allows.
 const PAYEES: &str = "destinations";
 
+/// The most lists of payees that a profile which its rail refuses is read again with.
+const MAX_PAYEE_LISTS: usize = 4;
+
 /// The payees of `profile` as its rail reads them, in their order, each checked on its own: an
-/// entry that is no recipient address of the rail is left out and the others stay. The rail
-/// decides where its profile keeps its params. A rail that refuses the whole profile because of
-/// a malformed payee reads it again with only the payees that pass, at the one place where it
-/// then finds exactly those.
+/// entry that is not one `Addr` tag of a recipient address of the rail is left out and the
+/// others stay. The rail decides where its profile keeps its params. A rail that refuses the
+/// whole profile because of a malformed payee reads it again with only the payees that pass, at
+/// the one place where it then finds exactly those; at most [`MAX_PAYEE_LISTS`] places are
+/// tried.
 fn profile_payees(rail: &RailInfo, profile: &Value) -> Vec<String> {
     let valid = |list: &[Value]| -> Vec<Value> {
         list.iter()
             .filter(|entry| {
-                entry["Addr"]
-                    .as_str()
-                    .is_some_and(|to| address::check_recipient(rail.family, to).is_ok())
+                // One tag only: an address with another tag beside it is not a payee that the
+                // rail reads, so it would keep the whole profile refused.
+                entry.as_object().is_some_and(|tags| tags.len() == 1)
+                    && entry["Addr"]
+                        .as_str()
+                        .is_some_and(|to| address::check_recipient(rail.family, to).is_ok())
             })
             .cloned()
             .collect()
@@ -417,6 +424,7 @@ fn profile_payees(rail: &RailInfo, profile: &Value) -> Vec<String> {
     lists(profile, String::new(), &mut found);
     found
         .into_iter()
+        .take(MAX_PAYEE_LISTS)
         .find_map(|at| {
             let mut kept = profile.clone();
             let list = kept.pointer_mut(&at)?;

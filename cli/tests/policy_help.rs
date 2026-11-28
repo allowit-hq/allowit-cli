@@ -200,8 +200,8 @@ fn a_draft_tells_the_agent_to_make_its_key_and_report_it() {
 }
 
 /// The rail's public profile fixture with `destinations` among its params, at the place where
-/// that rail keeps them: the first object of the document where the rail reads `list`. Then
-/// `malformed` joins the list at that place. The test names no rail's document shape.
+/// that rail keeps them: the first object of the document where the rail reads `list`. Then each
+/// entry of `malformed` joins the list at that place. The test names no rail's document shape.
 fn with_destinations(net: &str, profile: &[u8], list: Value, malformed: Value) -> Value {
     fn objects(value: &Value, at: String, out: &mut Vec<String>) {
         if let Value::Object(map) = value {
@@ -228,7 +228,7 @@ fn with_destinations(net: &str, profile: &[u8], list: Value, malformed: Value) -
                     candidate.pointer_mut(&at).unwrap()["destinations"]["List"]
                         .as_array_mut()
                         .unwrap()
-                        .push(malformed.clone());
+                        .extend(malformed.as_array().unwrap().iter().cloned());
                     candidate
                 })
         })
@@ -266,12 +266,13 @@ fn an_active_policy_prints_import_and_payment_to_its_agent_key_only() {
                 json!([{"key":"payment_limit","label":"Payment limit","value":"1 UNIT"}]);
             // A payee can be an account or, where the rail admits it, a contract. The profile is
             // the rail's own, so the help reads it through the rail; a malformed entry drops
-            // only itself.
+            // only itself: an address that is none, and a valid address with a second tag
+            // beside it, which the rail refuses with the whole profile.
             theirs["profile"] = with_destinations(
                 net,
                 &rail.fixtures.public_profile,
                 json!([{"Addr":destination},{"Addr":wallet}]),
-                json!({"Addr":"not-an-address"}),
+                json!([{"Addr":"not-an-address"},{"Addr":destination,"Extra":1}]),
             );
             theirs["ownerWords"] = json!([
                 "Every Friday pay Ana 100.\nOnly Ana's address.",

@@ -328,12 +328,10 @@ fn render_error(out: &mut Out, e: &Error) {
     }
 }
 
-/// A sender's text on a labelled line of stderr. Display controls are escaped, and each later
-/// line starts with two spaces, so no part of it reads as a line of this CLI such as `fix:` or
-/// `help:`.
 /// The transactions that an error names in its `details`, such as an owner step that is sent
 /// and not finalized: the action, hash, status and explorer link of each, as printable text. A
-/// value that is empty, long or holds a control character is left out.
+/// value that is empty, long or holds a control character, a bidi control among them, is left
+/// out: the JSON of an error is written without escaping.
 fn error_transactions(e: &Error) -> Vec<Vec<(&'static str, String)>> {
     let Some(items) = e
         .details
@@ -353,7 +351,7 @@ fn error_transactions(e: &Error) -> Vec<Vec<(&'static str, String)>> {
                     let value = item.get(key)?.as_str()?;
                     (!value.is_empty()
                         && value.len() <= 300
-                        && !value.chars().any(char::is_control))
+                        && !value.chars().any(|c| c.is_control() || display_control(c)))
                     .then(|| (key, value.to_owned()))
                 })
                 .collect::<Vec<_>>()
@@ -362,6 +360,9 @@ fn error_transactions(e: &Error) -> Vec<Vec<(&'static str, String)>> {
         .collect()
 }
 
+/// A sender's text on a labelled line of stderr. Display controls are escaped, and each later
+/// line starts with two spaces, so no part of it reads as a line of this CLI such as `fix:` or
+/// `help:`.
 fn sender_text(text: &str) -> String {
     safe_output(text.trim_end().to_owned()).replace('\n', "\n  ")
 }
@@ -423,7 +424,8 @@ mod transaction_tests {
     fn an_uncertain_step_prints_the_transaction_that_its_details_name() {
         let error = Error::uncertain("The refill is sent and not finalized yet.").with_details(json!({
             "transactions": [{"action": "refill", "transactionHash": "abc", "status": "submitted",
-                "explorer": "https://explorer.example/tx/abc\u{1b}"}]
+                "explorer": "https://explorer.example/tx/abc\u{1b}",
+                "action ": "x", "ledger": "1"}, {"transactionHash": "def\u{202e}cba"}]
         }));
         crate::config::with_settings(&[("ALLOWIT_URL", String::new())], || {
             let mut out = Out::new(false, true, false, true);
@@ -439,6 +441,9 @@ mod transaction_tests {
             render_error(&mut out, &error);
             let value: serde_json::Value = serde_json::from_str(out.stderr.trim()).unwrap();
             assert_eq!(value["error"]["transactions"][0]["transactionHash"], "abc");
+            // A bidi override is left out of JSON too, which is written without escaping.
+            assert!(!out.stderr.contains("def"), "{}", out.stderr);
+            assert_eq!(value["error"]["transactions"].as_array().unwrap().len(), 1);
             assert_eq!(value["error"]["exit"], 5);
             Ok(())
         })

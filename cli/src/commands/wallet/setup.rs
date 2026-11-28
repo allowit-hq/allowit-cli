@@ -35,6 +35,10 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     let agent = cx.key(&a.agent_key)?;
     agent.check_rail(cx.rail()?.id)?;
     let context = local.context(&a.origin);
+    // An error names the request ID too: `owner-status` and a safe retry take it.
+    if crate::request::request_id_valid(&a.request_id) {
+        cx.out.request_id = Some(a.request_id.clone());
+    }
     // The owner confirms the network and the amount. The amount is the one that the setup signs:
     // the rail binds a request ID to its amount and refuses a retry with another one. The asset
     // is not named: the rail takes it from the server's template, or from the transaction that

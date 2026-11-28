@@ -115,6 +115,8 @@ fn deploy_question(native: bool, network: &str, amount: Option<&str>) -> String 
 }
 pub(crate) fn deploy(a: Deploy, cx: &mut Ctx) -> Result<i32> {
     check(cx, &a.session.request_id)?;
+    // An error names the request ID too: `owner-status` and a safe retry take it.
+    cx.out.request_id = Some(a.session.request_id.clone());
     let local = owner::load(cx, &a.session.owner_key)?;
     let agent = cx.key(&a.agent_key)?;
     agent.check_rail(cx.rail()?.id)?;
@@ -179,6 +181,7 @@ pub(crate) fn deploy(a: Deploy, cx: &mut Ctx) -> Result<i32> {
 }
 pub(crate) fn fund(a: Fund, cx: &mut Ctx) -> Result<i32> {
     check(cx, &a.session.request_id)?;
+    cx.out.request_id = Some(a.session.request_id.clone());
     let local = owner::load(cx, &a.session.owner_key)?;
     let document = read_input(&a.policy_file)?;
     cx.confirm("Transfer this amount from the owner to the selected wallet")?;
