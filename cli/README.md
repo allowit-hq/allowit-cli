@@ -114,7 +114,7 @@ allowit keys ls | show NAME | fund NAME | export NAME | rm NAME
 allowit config show | path
 allowit wallet ls | show | use ADDR [--profile VERSION]
 allowit wallet import PROFILE_FILE | --policy POLICY_ID
-allowit wallet setup --owner-key NAME --agent-key NAME --server ADDR --request-id ID [--amount AMOUNT]
+allowit wallet setup --owner-key NAME --agent-key NAME --server ADDR --request-id ID [--asset CODE [--asset-issuer ISSUER] [--amount AMOUNT]]
 allowit policy kinds [--server]
 allowit policy generate --owner-key NAME --origin ORIGIN --kind native|simple|standard|custom (--new-wallet | --installation ID) PROMPT
 allowit policy show [--source]
@@ -530,7 +530,7 @@ allowit policy build POLICY_ID --owner-key owner --origin ORIGIN --out wallet.wa
 
 The command prints the `code hash`. A revised policy source needs a new build.
 
-For an account policy drafted for an installation, configure native roles with `wallet setup` before activation.
+For an account policy drafted for an installation, configure native roles with `wallet setup` before activation. The owner names the asset of the wallet with `--asset` and, for an issued asset, `--asset-issuer`; `--amount` needs it. The question names that asset, and the setup signs and resumes only for it. A server's wallet template that names another asset is refused with the code `asset_mismatch`, and the refusal names both assets; a setup that the request ID signed before for another asset is refused too.
 The selected capability validates addresses, fee units, executable format and native signing intent.
 Use each command’s `--help` for its required files and flags.
 `policy owner-status ID` reads original owner receipts without the owner key or a new signature.
