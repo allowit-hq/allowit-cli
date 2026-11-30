@@ -232,14 +232,7 @@ pub(crate) fn revise(a: Revise, cx: &mut Ctx) -> Result<i32> {
     Ok(draft_code(&next))
 }
 pub(crate) fn update(a: Update, cx: &mut Ctx) -> Result<i32> {
-    if !crate::request::request_id_valid(&a.session.request_id) {
-        return Err(Error::usage("Invalid owner workflow ID"));
-    }
-    if cx.global.wallet_flag {
-        return Err(Error::usage(
-            "Owner commands use the explicit policy file. Omit --wallet.",
-        ));
-    }
+    super::owner::check(cx, &a.session.request_id)?;
     let network = cx.rail()?.id;
     let edits = pairs(&a.changes)?;
     let (bytes, document) = document(&a.policy_file)?;
