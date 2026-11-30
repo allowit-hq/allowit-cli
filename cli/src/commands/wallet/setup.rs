@@ -47,8 +47,9 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     // the rail binds a request ID to its amount and refuses a retry with another one. The asset
     // is not named: the rail takes it from the server's template, or from the transaction that
     // a retried request signed before.
-    // The rail states what its setup signs, such as an allowance approval that moves no tokens;
-    // a rail that states nothing keeps this command's question.
+    // The rail states what its setup signs, such as an account that it creates and funds or an
+    // allowance approval that moves no tokens. A rail that states nothing leaves this command's
+    // question, which names the network and the amount and no effect on the ledger.
     let amount = a.amount.as_deref();
     let asked = allowit_sdk::owner::question(
         context.network,
@@ -68,15 +69,15 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     )?);
     Ok(0)
 }
-/// The question of a setup: its network and, with an amount, what the setup moves into the
-/// wallet.
+/// The question of a setup whose rail states none: its network and its amount. What the setup
+/// does on the ledger is the rail's to state, so this names no transfer, reserve or approval.
 fn question(network: &str, amount: Option<&str>) -> String {
     match amount {
         Some(amount) => format!(
-            "Create this agent's wallet account on {network} from the owner's account, fund it with {amount} of the wallet's asset plus the network's reserve and a fee float, and set its signers"
+            "Set up this agent's wallet on {network} with one transaction that the owner signs, with {amount} of the wallet's asset for the agent's payments"
         ),
         None => format!(
-            "Create this agent's wallet account on {network} from the owner's account and set its signers"
+            "Set up this agent's wallet on {network} with one transaction that the owner signs"
         ),
     }
 }
@@ -84,16 +85,30 @@ fn question(network: &str, amount: Option<&str>) -> String {
 mod tests {
     use super::question;
 
-    /// The owner confirms the network and the amount that the setup moves, and no asset.
+    /// Without a rail's question the owner confirms the network and the amount, and this
+    /// command states no rail's effect on the ledger.
     #[test]
-    fn the_question_names_the_network_and_the_amount() {
+    fn the_question_names_the_network_and_the_amount_and_no_rails_effect() {
+        let asked = [question("net:test", Some("20")), question("net:test", None)];
         assert_eq!(
-            question("net:test", Some("20")),
-            "Create this agent's wallet account on net:test from the owner's account, fund it with 20 of the wallet's asset plus the network's reserve and a fee float, and set its signers"
+            asked[0],
+            "Set up this agent's wallet on net:test with one transaction that the owner signs, with 20 of the wallet's asset for the agent's payments"
         );
         assert_eq!(
-            question("net:test", None),
-            "Create this agent's wallet account on net:test from the owner's account and set its signers"
+            asked[1],
+            "Set up this agent's wallet on net:test with one transaction that the owner signs"
         );
+        for text in asked {
+            for word in [
+                "reserve",
+                "fee float",
+                "fund it",
+                "account",
+                "allowance",
+                "Transfer",
+            ] {
+                assert!(!text.contains(word), "{word}: {text}");
+            }
+        }
     }
 }

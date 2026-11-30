@@ -52,7 +52,7 @@ fn a_setup_without_yes_names_its_network_and_reaches_no_server() {
             stderr(&output)
         );
         // The rail's own question, where it states one; otherwise the command's, which names
-        // the network and what the setup moves.
+        // the network and the amount and no effect on the ledger.
         match allowit_sdk::owner::question(
             rail.network,
             allowit_sdk::owner::Question::Setup { amount: Some("20") },
@@ -64,12 +64,10 @@ fn a_setup_without_yes_names_its_network_and_reaches_no_server() {
             ),
             None => {
                 assert!(
-                    stderr(&output).contains(&format!("on {} from", rail.network)),
-                    "{}",
-                    stderr(&output)
-                );
-                assert!(
-                    stderr(&output).contains("fund it with 20 of the wallet's asset"),
+                    stderr(&output).contains(&format!(
+                        "Set up this agent's wallet on {} with one transaction that the owner signs, with 20 of the wallet's asset",
+                        rail.network
+                    )),
                     "{}",
                     stderr(&output)
                 );
