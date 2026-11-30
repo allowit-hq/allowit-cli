@@ -48,6 +48,7 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
             request_id: &a.request_id,
             fee_per_operation: &a.fee_per_operation,
             amount: a.amount.as_deref(),
+            asset: None,
         },
     )?);
     Ok(0)
