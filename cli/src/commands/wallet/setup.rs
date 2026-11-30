@@ -1,12 +1,13 @@
 //! Terminal binding for the setup of one agent's wallet account.
 use crate::{ctx::Ctx, error::Result, owner};
 pub(crate) const EXAMPLES: &str = "Examples:\n  allowit --rpc-url URL wallet setup --owner-key owner --origin http://localhost:5173 --agent-key agent --server ADDRESS --request-id setup-0001 --amount 20 --yes";
-/// Create the agent's own wallet account with one owner-signed transaction and register it with the server
+/// Set up the agent's own wallet with one owner-signed transaction and register it with the server
 ///
-/// The wallet is a new account, not the owner's account. The owner can do everything alone;
-/// the agent and the server pay only together. With `--amount`, the same transaction funds the
-/// wallet for the agent's payments: the owner's account pays the amount and every reserve. The server registers the wallet from the
-/// ledger and replies with its installation ID for `policy generate --installation`.
+/// The wallet is the agent's own, not the owner's account. The owner can do everything alone;
+/// the agent and the server pay only together. What the transaction does on the ledger is the
+/// selected rail's: this command states it and asks before the owner signs. The server
+/// registers the wallet from the ledger and replies with its installation ID for
+/// `policy generate --installation`.
 #[derive(clap::Args, Debug)]
 pub(crate) struct Args {
     #[arg(long)]
@@ -24,9 +25,9 @@ pub(crate) struct Args {
     /// Fee per operation in the selected rail's base units
     #[arg(long, default_value = "100")]
     pub fee_per_operation: String,
-    /// The amount that the setup moves into the wallet for the agent's payments, in the installed
-    /// asset (decimal). The owner's account pays it in the setup transaction, so no funding step
-    /// follows. Without it the wallet holds its reserve and a fee float.
+    /// The amount of the installed asset (decimal) that the setup makes available for the
+    /// agent's payments. How it does so is the selected rail's, stated before the owner signs.
+    /// Without it the setup makes nothing available for payments yet.
     #[arg(long)]
     pub amount: Option<String>,
 }
