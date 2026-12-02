@@ -411,8 +411,10 @@ material. Calling paid remote MCP servers (payment inside an MCP session) is not
 Data goes to stdout. Diagnostics, generated request IDs and the progress of long steps go to stderr.
 `-q` drops progress. With `--json`, progress is silent unless `-v` is set; each step is then one `{"progress":{"message":…}}` object on stderr.
 A typed server refusal keeps the server's code: text prints `error: CODE: MESSAGE`, and the JSON error has `api_code`.
-The JSON error of a command that acts on a request or an owner workflow has its ID in `request_id`: `exec`, `status`,
-`policy deploy`, `policy fund`, `policy activate`, `policy update` and `wallet setup`. An owner workflow resumes with the same ID and arguments.
+A command that acts on a request or an owner workflow puts its ID in `request_id` of every JSON error from the point
+where it has admitted the ID: `exec`, `status`, `policy deploy`, `policy fund`, `policy activate`, `policy update` and
+`wallet setup`. An error before that point has `"request_id": null`: a missing argument, an ID of another form, and for
+`exec` an error before its wallet is bound. An owner workflow resumes with the same ID and arguments.
 A command that needs the server uses the production origin when `ALLOWIT_URL` is not set, and names the origin when `rail trust` has no key for it.
 Output is text, also when piped. Only `--json` selects JSON. `NO_DNA` disables prompts and color and makes `--json` output compact.
 `--build-only` prints the unsigned request in the same format. Destructive commands need `--yes` without a terminal.

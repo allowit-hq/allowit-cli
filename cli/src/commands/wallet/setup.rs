@@ -31,8 +31,11 @@ pub(crate) struct Args {
     pub amount: Option<String>,
 }
 pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
-    // Every error of the setup names its workflow in JSON; the rail checks the ID's form.
-    cx.out.request_id = Some(a.request_id.clone());
+    // Every later error of the setup names its workflow in JSON. Only a text of the ID's form is
+    // reported as one; the rail refuses any other.
+    if crate::request::request_id_valid(&a.request_id) {
+        cx.out.request_id = Some(a.request_id.clone());
+    }
     let local = owner::load(cx, &a.owner_key)?;
     let agent = cx.key(&a.agent_key)?;
     agent.check_rail(cx.rail()?.id)?;

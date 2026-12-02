@@ -554,6 +554,28 @@ fn an_owner_commands_json_error_names_its_workflow_id() {
         let error: Value = serde_json::from_str(stderr(&invalid).trim()).unwrap();
         assert_eq!(error["error"]["request_id"], Value::Null, "{error}");
         // `wallet setup` names its workflow before anything else, so every later error holds it.
+        // It reports no text of another form as a workflow ID.
+        let unformed = sandbox.run(&[
+            "--json",
+            "--rpc-url",
+            "http://127.0.0.1:9",
+            "wallet",
+            "setup",
+            "--owner-key",
+            "absent",
+            "--origin",
+            "http://localhost:5173",
+            "--agent-key",
+            "agent",
+            "--server",
+            &server,
+            "--request-id",
+            "x",
+        ]);
+        assert_ne!(code(&unformed), Some(0), "{}", stderr(&unformed));
+        let error: Value = serde_json::from_str(stderr(&unformed).trim())
+            .unwrap_or_else(|_| panic!("{}", stderr(&unformed)));
+        assert_eq!(error["error"]["request_id"], Value::Null, "{error}");
         sandbox.ok(&["keys", "generate", "owner"]);
         sandbox.ok(&["keys", "generate", "agent"]);
         let setup = sandbox.run(&[
