@@ -571,6 +571,8 @@ fn an_owner_commands_json_error_names_its_workflow_id() {
             &server,
             "--request-id",
             "x",
+            "--asset",
+            "TEST",
         ]);
         assert_ne!(code(&unformed), Some(0), "{}", stderr(&unformed));
         let error: Value = serde_json::from_str(stderr(&unformed).trim())
@@ -594,6 +596,8 @@ fn an_owner_commands_json_error_names_its_workflow_id() {
             &server,
             "--request-id",
             "setup-0001",
+            "--asset",
+            "TEST",
         ]);
         assert_ne!(code(&setup), Some(0), "{}", stderr(&setup));
         let error: Value = serde_json::from_str(stderr(&setup).trim())
