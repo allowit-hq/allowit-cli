@@ -14,6 +14,12 @@ Commands:
                 account
   fund          Fund the selected policy wallet
   activate      Approve exact policy source and parameters
+  pause         Pause the wallet with the owner key and the RPC alone; needs no Allowit server
+  resume        Resume a paused wallet with the owner key and the RPC alone; needs no Allowit server
+  withdraw      Return funds from the wallet to the owner with the owner key and the RPC alone;
+                needs no Allowit server
+  close         Close a Native wallet account with the owner key and the RPC alone: everything
+                returns to the owner
   export        Verify and cache the active public profile
   params        Show or change the typed values of an unsigned draft
   revise        Revise an unsigned draft in the owner's words; prints the next draft

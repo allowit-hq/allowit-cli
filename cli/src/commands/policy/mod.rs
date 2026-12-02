@@ -25,6 +25,18 @@ pub(crate) enum Command {
     Fund(owner::Fund),
     /// Approve exact policy source and parameters
     Activate(owner::Activate),
+    /// Pause the wallet with the owner key and the RPC alone; needs no Allowit server
+    #[command(before_help=owner::STEP_EXAMPLES)]
+    Pause(owner::Step),
+    /// Resume a paused wallet with the owner key and the RPC alone; needs no Allowit server
+    Resume(owner::Step),
+    /// Return funds from the wallet to the owner with the owner key and the RPC alone; needs no
+    /// Allowit server
+    #[command(before_help=owner::STEP_EXAMPLES)]
+    Withdraw(owner::Withdraw),
+    /// Close a Native wallet account with the owner key and the RPC alone: everything returns
+    /// to the owner
+    Close(owner::Step),
     /// Verify and cache the active public profile
     Export(owner::Export),
     #[command(subcommand, before_help=params::EXAMPLES)]
@@ -54,6 +66,10 @@ pub(crate) fn run(command: Command, cx: &mut Ctx) -> Result<i32> {
         Command::Deploy(a) => owner::deploy(a, cx),
         Command::Fund(a) => owner::fund(a, cx),
         Command::Activate(a) => owner::activate(a, cx),
+        Command::Pause(a) => owner::pause(a, cx),
+        Command::Resume(a) => owner::resume(a, cx),
+        Command::Withdraw(a) => owner::withdraw(a, cx),
+        Command::Close(a) => owner::close(a, cx),
         Command::Export(a) => owner::export(a, cx),
         Command::Params(c) => params::run(c, cx),
         Command::Revise(a) => params::revise(a, cx),
