@@ -467,6 +467,140 @@ fn wallet_show_prints_each_param_in_human_units_with_the_asset_unit() {
     });
 }
 
+/// TASK-1333: an owner command acts on the workflow that `--request-id` names. A JSON error of
+/// the command holds that ID in `request_id`, so the reader resumes the same workflow. Each
+/// command here is refused after its ID is read and before any key or network access.
+#[test]
+fn an_owner_commands_json_error_names_its_workflow_id() {
+    every_rail(|rail| {
+        let mut sandbox = Sandbox::new("owner-error-id");
+        // A server that nothing answers.
+        sandbox.set("ALLOWIT_URL", "http://127.0.0.1:9");
+        let server = rail.account(13).0;
+        sandbox.ok(&["rail", "use", rail.network]);
+        let file = sandbox.private_file("policy.json", &json!({"id": "policy-0001"}).to_string());
+        let file = file.to_str().unwrap();
+        let session = |id: &'static str| {
+            [
+                "--owner-key",
+                "owner",
+                "--origin",
+                "http://localhost:5173",
+                "--request-id",
+                id,
+            ]
+        };
+        let commands: [(&str, Vec<&str>); 4] = [
+            (
+                "deploy-0001",
+                [
+                    &["policy", "deploy", file][..],
+                    &session("deploy-0001"),
+                    &["--agent-key", "agent", "--server", &server],
+                    &["--fee-limit", "2000000000"],
+                ]
+                .concat(),
+            ),
+            (
+                "fund-0001",
+                [
+                    &["policy", "fund", file][..],
+                    &session("fund-0001"),
+                    &["--amount", "1", "--fee-limit", "2000000000"],
+                ]
+                .concat(),
+            ),
+            (
+                "activate-0001",
+                [&["policy", "activate", file][..], &session("activate-0001")].concat(),
+            ),
+            (
+                "update-0001",
+                [
+                    &["policy", "update", file, "payment_limit", "5"][..],
+                    &session("update-0001"),
+                    &["--fee-limit", "2000000000"],
+                ]
+                .concat(),
+            ),
+        ];
+        for (id, command) in commands {
+            // An owner command takes its wallet from the policy file: `--wallet` is refused.
+            let args = [&["--json", "--wallet", "other"][..], &command].concat();
+            let refused = sandbox.run(&args);
+            assert_eq!(code(&refused), Some(2), "{id}: {}", stderr(&refused));
+            let error: Value = serde_json::from_str(stderr(&refused).trim())
+                .unwrap_or_else(|_| panic!("{id}: {}", stderr(&refused)));
+            assert_eq!(error["error"]["request_id"], id, "{error}");
+            assert_eq!(
+                error["error"]["message"],
+                "Owner commands use the explicit policy file. Omit --wallet."
+            );
+        }
+        // An ID that is no workflow ID is not reported as one.
+        let invalid = sandbox.run(&[
+            "--json",
+            "policy",
+            "activate",
+            file,
+            "--owner-key",
+            "owner",
+            "--origin",
+            "http://localhost:5173",
+            "--request-id",
+            "x",
+        ]);
+        assert_eq!(code(&invalid), Some(2), "{}", stderr(&invalid));
+        let error: Value = serde_json::from_str(stderr(&invalid).trim()).unwrap();
+        assert_eq!(error["error"]["request_id"], Value::Null, "{error}");
+        // `wallet setup` names its workflow before anything else, so every later error holds it.
+        // It reports no text of another form as a workflow ID.
+        let unformed = sandbox.run(&[
+            "--json",
+            "--rpc-url",
+            "http://127.0.0.1:9",
+            "wallet",
+            "setup",
+            "--owner-key",
+            "absent",
+            "--origin",
+            "http://localhost:5173",
+            "--agent-key",
+            "agent",
+            "--server",
+            &server,
+            "--request-id",
+            "x",
+        ]);
+        assert_ne!(code(&unformed), Some(0), "{}", stderr(&unformed));
+        let error: Value = serde_json::from_str(stderr(&unformed).trim())
+            .unwrap_or_else(|_| panic!("{}", stderr(&unformed)));
+        assert_eq!(error["error"]["request_id"], Value::Null, "{error}");
+        sandbox.ok(&["keys", "generate", "owner"]);
+        sandbox.ok(&["keys", "generate", "agent"]);
+        let setup = sandbox.run(&[
+            "--json",
+            "--rpc-url",
+            "http://127.0.0.1:9",
+            "wallet",
+            "setup",
+            "--owner-key",
+            "owner",
+            "--origin",
+            "http://localhost:5173",
+            "--agent-key",
+            "agent",
+            "--server",
+            &server,
+            "--request-id",
+            "setup-0001",
+        ]);
+        assert_ne!(code(&setup), Some(0), "{}", stderr(&setup));
+        let error: Value = serde_json::from_str(stderr(&setup).trim())
+            .unwrap_or_else(|_| panic!("{}", stderr(&setup)));
+        assert_eq!(error["error"]["request_id"], "setup-0001", "{error}");
+    });
+}
 /// `policy deploy` reads the bound kind of the draft. A Native draft deploys the agent's own
 /// account and takes no executable; a contract wallet draft without its reviewed code is refused
 /// before any key or network access.
