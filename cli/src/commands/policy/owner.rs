@@ -85,10 +85,13 @@ pub(crate) struct Export {
     #[arg(long)]
     pub activation_id: String,
 }
-fn check(cx: &mut Ctx, id: &str) -> Result<()> {
+/// Admit the workflow ID of an owner command. Every later error of the command names that ID in
+/// its JSON form (`request_id`), so the reader resumes the same workflow.
+pub(crate) fn check(cx: &mut Ctx, id: &str) -> Result<()> {
     if !crate::request::request_id_valid(id) {
         return Err(Error::usage("Invalid owner workflow ID"));
     }
+    cx.out.request_id = Some(id.to_owned());
     if cx.global.wallet_flag {
         return Err(Error::usage(
             "Owner commands use the explicit policy file. Omit --wallet.",
