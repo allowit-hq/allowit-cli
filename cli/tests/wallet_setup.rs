@@ -1,5 +1,5 @@
-//! `wallet setup`: the owner confirms the network and, with `--amount`, the amount of the new
-//! wallet and its asset.
+//! `wallet setup`: the owner confirms the network, the asset of the wallet and, with `--amount`,
+//! its amount.
 mod common;
 
 use allowit_sdk::plugins::Feature;
@@ -44,9 +44,9 @@ fn setup(rail: &Rail<'_>, name: &str, extra: &[&str]) -> (std::process::Output, 
     (sandbox.run(&arguments), mock)
 }
 
-/// Without `--yes` and without a terminal, the setup names its network, its amount and the
-/// asset that the owner named, and asks for `--yes` before it reaches the server: nothing signs
-/// the owner in before the answer.
+/// Without `--yes` and without a terminal, the setup names its network, the asset that the owner
+/// named and its amount, and asks for `--yes` before it reaches the server: nothing signs the
+/// owner in before the answer. The question states no effect on the ledger, which is the rail's.
 #[test]
 #[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn a_setup_without_yes_names_its_network_amount_and_asset_and_reaches_no_server() {
@@ -61,36 +61,40 @@ fn a_setup_without_yes_names_its_network_amount_and_asset_and_reaches_no_server(
                     "--asset-issuer",
                     "ISSUER1",
                 ][..],
-                "fund it with 20 TEST of issuer ISSUER1 plus the network's reserve and a fee float",
+                "for TEST of issuer ISSUER1 with one transaction that the owner signs, with the amount 20 for the agent's payments",
             ),
             (
                 &["--amount", "20", "--asset", "OWN"][..],
-                "fund it with 20 OWN plus the network's reserve and a fee float",
+                "for OWN with one transaction that the owner signs, with the amount 20 for the agent's payments",
             ),
             (
                 &["--asset", "TEST", "--asset-issuer", "ISSUER1"][..],
-                "to hold TEST of issuer ISSUER1, and set its signers",
+                "for TEST of issuer ISSUER1 with one transaction that the owner signs",
             ),
-            (&[][..], "from the owner's account and set its signers"),
         ] {
             let (output, mock) = setup(rail, "setup-confirm", extra);
             assert_eq!(code(&output), Some(2), "{}", stderr(&output));
-            for text in ["pass --yes", &format!("on {} from", rail.network), terms] {
+            for text in ["pass --yes", &format!("on {} for", rail.network), terms] {
                 assert!(stderr(&output).contains(text), "{}", stderr(&output));
+            }
+            for word in ["fund it", "reserve", "allowance"] {
+                assert!(!stderr(&output).contains(word), "{}", stderr(&output));
             }
             mock.assert_untouched();
         }
     });
 }
 
-/// An amount without its asset is no quantity that an owner confirms: the command refuses
-/// `--amount` without `--asset`, and `--asset-issuer` without `--asset`, before any question,
-/// also with `--yes`.
+/// A wallet is set up in one asset, and the owner names it: the command refuses a setup without
+/// `--asset` before any question, also with `--yes`. Without it the setup would sign for an
+/// asset that only the server chose.
 #[test]
 #[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
-fn a_funded_setup_without_its_asset_is_refused_before_the_question() {
+fn a_setup_without_its_asset_is_refused_before_the_question() {
     each_rail(Feature::OwnerSetup, |rail| {
         for extra in [
+            &[][..],
+            &["--yes"][..],
             &["--amount", "20"][..],
             &["--amount", "20", "--yes"][..],
             &["--amount", "20", "--asset-issuer", "ISSUER1"][..],

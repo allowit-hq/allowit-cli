@@ -6,13 +6,16 @@ use crate::{
 };
 use allowit_sdk::owner::NativeWalletAsset;
 pub(crate) const EXAMPLES: &str = "Examples:\n  allowit --rpc-url URL wallet setup --owner-key owner --origin http://localhost:5173 --agent-key agent --server ADDRESS --request-id setup-0001 --amount 20 --asset CODE --asset-issuer ISSUER --yes";
-/// Create the agent's own wallet account with one owner-signed transaction and register it with the server
+/// Set up the agent's own wallet with one owner-signed transaction and register it with the server
 ///
-/// The wallet is a new account, not the owner's account. The owner can do everything alone;
-/// the agent and the server pay only together. With `--amount`, the same transaction funds the
-/// wallet for the agent's payments: the owner's account pays the amount and every reserve. The
-/// owner names the asset of the amount with `--asset`, and the setup signs only for that asset. The server registers the wallet from the
-/// ledger and replies with its installation ID for `policy generate --installation`.
+/// The wallet is the agent's own, not the owner's account. The owner can do everything alone;
+/// the agent and the server pay only together. The owner names the asset of the wallet with
+/// `--asset`, and the setup signs only for that asset. With `--amount`, the setup makes that
+/// amount of the asset available for the agent's payments. What the transaction does for it on
+/// the ledger is the selected rail's, and the rail's documents state it: one rail moves the
+/// amount from the owner's account into the wallet, another approves it as the wallet's
+/// allowance and moves nothing. The server registers the wallet from the ledger and replies
+/// with its installation ID for `policy generate --installation`.
 #[derive(clap::Args, Debug)]
 pub(crate) struct Args {
     #[arg(long)]
@@ -30,18 +33,18 @@ pub(crate) struct Args {
     /// Fee per operation in the selected rail's base units
     #[arg(long, default_value = "100")]
     pub fee_per_operation: String,
-    /// The amount that the setup moves into the wallet for the agent's payments, in the asset of
-    /// `--asset` (decimal). The owner's account pays it in the setup transaction, so no funding
-    /// step follows. Without it the wallet holds its reserve and a fee float.
-    #[arg(long, requires = "asset")]
+    /// The amount that the setup makes available for the agent's payments, in the asset of
+    /// `--asset` (decimal). The selected rail moves it into the wallet or approves it as the
+    /// wallet's allowance. Without it the setup makes nothing available yet.
+    #[arg(long)]
     pub amount: Option<String>,
     /// The code of the asset that the wallet holds, as the owner confirms it. The setup is
     /// refused when the server's wallet template, or a setup that this request ID signed before,
-    /// names another asset. `--amount` needs it.
+    /// names another asset.
     #[arg(long)]
-    pub asset: Option<String>,
+    pub asset: String,
     /// The issuer of the asset of `--asset`; omit it for the network's own asset
-    #[arg(long, requires = "asset")]
+    #[arg(long)]
     pub asset_issuer: Option<String>,
 }
 pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
@@ -54,18 +57,13 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     let agent = cx.key(&a.agent_key)?;
     agent.check_rail(cx.rail()?.id)?;
     let context = local.context(&a.origin);
-    // The owner confirms the network, the amount and the asset, each as the owner typed it. The
+    // The owner confirms the network, the asset and the amount, each as the owner typed it. The
     // setup signs for these values or refuses: the rail binds a request ID to its amount, and it
     // signs and resumes a setup only for the confirmed asset. Nothing is read before the
     // question, so no server chooses a word of it.
     let amount = a.amount.as_deref().map(shown_amount).transpose()?;
-    let asset = confirmed(a.asset.as_deref(), a.asset_issuer.as_deref())?;
-    let terms = match (asset.as_ref(), amount) {
-        (Some(asset), amount) => Some((asset, amount)),
-        (None, None) => None,
-        (None, Some(_)) => return Err(Error::usage("--amount needs --asset")),
-    };
-    cx.confirm(&question(context.network, terms))?;
+    let asset = confirmed(&a.asset, a.asset_issuer.as_deref())?;
+    cx.confirm(&question(context.network, &asset, amount))?;
     cx.out.value(&allowit_sdk::owner::setup(
         &context,
         allowit_sdk::owner::Setup {
@@ -74,7 +72,7 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
             request_id: &a.request_id,
             fee_per_operation: &a.fee_per_operation,
             amount,
-            asset: asset.as_ref(),
+            asset: &asset,
         },
     )?);
     Ok(0)
@@ -105,12 +103,9 @@ fn shown_amount(amount: &str) -> Result<&str> {
     })
 }
 /// The asset that the owner confirms, from `--asset` and `--asset-issuer`.
-fn confirmed(asset: Option<&str>, issuer: Option<&str>) -> Result<Option<NativeWalletAsset>> {
+fn confirmed(asset: &str, issuer: Option<&str>) -> Result<NativeWalletAsset> {
     let letters = "ASCII letters and digits";
-    let Some(asset) = asset else {
-        return Ok(None);
-    };
-    Ok(Some(NativeWalletAsset {
+    Ok(NativeWalletAsset {
         symbol: shown(asset, "--asset", letters, |c| c.is_ascii_alphanumeric())?.into(),
         issuer: issuer
             .map(|issuer| {
@@ -120,26 +115,22 @@ fn confirmed(asset: Option<&str>, issuer: Option<&str>) -> Result<Option<NativeW
             })
             .transpose()?
             .map(Into::into),
-    }))
+    })
 }
-/// The question of a setup: its network and, when the owner confirms an asset for the wallet,
-/// that asset with the amount that the setup moves into the wallet.
-fn question(network: &str, terms: Option<(&NativeWalletAsset, Option<&str>)>) -> String {
-    let Some((asset, amount)) = terms else {
-        return format!(
-            "Create this agent's wallet account on {network} from the owner's account and set its signers"
-        );
-    };
+/// The question of a setup: its network, the asset that the owner confirms for the wallet and
+/// the amount. What the setup does on the ledger is the rail's to state, so this names no
+/// transfer, reserve or approval.
+fn question(network: &str, asset: &NativeWalletAsset, amount: Option<&str>) -> String {
     let asset = match &asset.issuer {
         Some(issuer) => format!("{} of issuer {issuer}", asset.symbol),
         None => asset.symbol.clone(),
     };
     match amount {
         Some(amount) => format!(
-            "Create this agent's wallet account on {network} from the owner's account, fund it with {amount} {asset} plus the network's reserve and a fee float, and set its signers"
+            "Set up this agent's wallet on {network} for {asset} with one transaction that the owner signs, with the amount {amount} for the agent's payments"
         ),
         None => format!(
-            "Create this agent's wallet account on {network} from the owner's account to hold {asset}, and set its signers"
+            "Set up this agent's wallet on {network} for {asset} with one transaction that the owner signs"
         ),
     }
 }
@@ -147,11 +138,11 @@ fn question(network: &str, terms: Option<(&NativeWalletAsset, Option<&str>)>) ->
 mod tests {
     use super::{NativeWalletAsset, confirmed, question, shown_amount};
 
-    /// The owner confirms the network, the amount that the setup moves and its asset: the code,
-    /// and the issuer of an issued asset in full.
+    /// The owner confirms the network, the asset (the code, and the issuer of an issued asset
+    /// in full) and the amount. The question states no effect on the ledger: that is the rail's.
     #[test]
-    fn the_question_names_the_network_the_amount_and_the_asset() {
-        let issued = confirmed(Some("TEST"), Some("ISSUER1")).unwrap().unwrap();
+    fn the_question_names_the_network_the_asset_and_the_amount_and_no_rails_effect() {
+        let issued = confirmed("TEST", Some("ISSUER1")).unwrap();
         assert_eq!(
             issued,
             NativeWalletAsset {
@@ -159,25 +150,30 @@ mod tests {
                 issuer: Some("ISSUER1".into()),
             }
         );
-        let own = confirmed(Some("OWN"), None).unwrap().unwrap();
+        let own = confirmed("OWN", None).unwrap();
         assert_eq!(own.issuer, None);
-        assert_eq!(confirmed(None, None).unwrap(), None);
+        let asked = [
+            question("net:test", &issued, Some("20")),
+            question("net:test", &own, Some("20")),
+            question("net:test", &issued, None),
+        ];
         assert_eq!(
-            question("net:test", Some((&issued, Some("20")))),
-            "Create this agent's wallet account on net:test from the owner's account, fund it with 20 TEST of issuer ISSUER1 plus the network's reserve and a fee float, and set its signers"
+            asked[0],
+            "Set up this agent's wallet on net:test for TEST of issuer ISSUER1 with one transaction that the owner signs, with the amount 20 for the agent's payments"
         );
         assert_eq!(
-            question("net:test", Some((&own, Some("20")))),
-            "Create this agent's wallet account on net:test from the owner's account, fund it with 20 OWN plus the network's reserve and a fee float, and set its signers"
+            asked[1],
+            "Set up this agent's wallet on net:test for OWN with one transaction that the owner signs, with the amount 20 for the agent's payments"
         );
         assert_eq!(
-            question("net:test", Some((&issued, None))),
-            "Create this agent's wallet account on net:test from the owner's account to hold TEST of issuer ISSUER1, and set its signers"
+            asked[2],
+            "Set up this agent's wallet on net:test for TEST of issuer ISSUER1 with one transaction that the owner signs"
         );
-        assert_eq!(
-            question("net:test", None),
-            "Create this agent's wallet account on net:test from the owner's account and set its signers"
-        );
+        for text in asked {
+            for word in ["fund", "move", "transfer", "reserve", "approv", "allowance"] {
+                assert!(!text.contains(word), "{text}");
+            }
+        }
     }
     /// A value that could change how the question reads is refused, and its text is not shown.
     #[test]
@@ -192,11 +188,11 @@ mod tests {
         assert_eq!(shown_amount("20").unwrap(), "20");
         assert_eq!(shown_amount("0.5").unwrap(), "0.5");
         for (asset, issuer, flag) in [
-            (Some("US\u{7}DC"), None, "--asset"),
-            (Some(""), None, "--asset"),
-            (Some("US DC"), None, "--asset"),
-            (Some("USDC"), Some("ISSUER\n1"), "--asset-issuer"),
-            (Some("USDC"), Some(""), "--asset-issuer"),
+            ("US\u{7}DC", None, "--asset"),
+            ("", None, "--asset"),
+            ("US DC", None, "--asset"),
+            ("USDC", Some("ISSUER\n1"), "--asset-issuer"),
+            ("USDC", Some(""), "--asset-issuer"),
         ] {
             let refused = confirmed(asset, issuer).unwrap_err();
             assert_eq!(
