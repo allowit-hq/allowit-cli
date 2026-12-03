@@ -149,14 +149,24 @@ impl Ctx {
             })?;
         allowit_sdk::config::ServerAuthority::new(rail.id, &origin, &key)
     }
+    /// Refuses a destructive action that this run cannot confirm: no `--yes`, and no terminal
+    /// to ask on.
+    pub(crate) fn can_confirm(&self, question: &str) -> Result<()> {
+        if !self.global.yes
+            && (self.out.compact
+                || !std::io::stdin().is_terminal()
+                || !std::io::stderr().is_terminal())
+        {
+            return Err(Error::usage(format!("{question}: pass --yes to confirm")));
+        }
+        Ok(())
+    }
     /// Confirms a destructive action: `--yes`, or a prompt on a terminal.
     pub(crate) fn confirm(&mut self, question: &str) -> Result<()> {
         if self.global.yes {
             return Ok(());
         }
-        if self.out.compact || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-            return Err(Error::usage(format!("{question}: pass --yes to confirm")));
-        }
+        self.can_confirm(question)?;
         crate::flush_stderr(&mut self.out.stderr);
         eprint!("{question} [y/N] ");
         let mut answer = String::new();

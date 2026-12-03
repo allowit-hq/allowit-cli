@@ -727,10 +727,12 @@ fn a_native_draft_deploys_without_an_executable_and_a_contract_draft_needs_one()
 }
 
 /// TASK-1157: `policy pause`, `resume`, `withdraw` and `close` are owner steps that need no
-/// Allowit server. Each asks the owner what it does to the wallet before any key or network
-/// access. With the confirmation, a policy file that is no installation is refused by the rail,
-/// or the rail has no such step: no command signs in to the server, whose address answers
-/// nothing here, and none asks for a sign-in origin.
+/// Allowit server. A run that cannot ask the owner, with no `--yes` and no terminal, ends
+/// before any key or network access and names what the command does. With `--yes`, a policy
+/// file that is no installation is refused by the rail before it states any transaction, or
+/// the rail has no such step: no command signs in to the server, whose address answers nothing
+/// here, and none asks for a sign-in origin. The rail's own statement of each transaction,
+/// which the owner confirms before the key signs, is the subject of the rail's tests.
 #[test]
 fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
     every_rail(|rail| {

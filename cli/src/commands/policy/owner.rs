@@ -96,7 +96,7 @@ pub(crate) struct Step {
     /// Stable workflow ID; resume with the same ID and arguments
     #[arg(long)]
     pub request_id: String,
-    /// Total fee ceiling in the selected rail's base units
+    /// Fee ceiling of each transaction in the selected rail's base units
     #[arg(long)]
     pub fee_limit: String,
 }
@@ -109,8 +109,8 @@ pub(crate) struct Withdraw {
     pub amount: Option<String>,
 }
 pub(crate) const STEP_EXAMPLES: &str = "Examples:\n  allowit --rpc-url URL policy pause wallet.json --owner-key owner --request-id pause-0001 --fee-limit 100000 --yes\n  allowit --rpc-url URL policy withdraw wallet.json --owner-key owner --request-id return-0001 --fee-limit 100000 --yes";
-/// The question of an owner step. The owner confirms what the step does to the wallet before the
-/// key signs.
+/// What an owner step does, for a run that cannot ask the owner: it has no `--yes` and no
+/// terminal. The rail states each transaction itself before the key signs it.
 fn step_question(action: &shared::WalletStepAction<'_>) -> String {
     match action {
         shared::WalletStepAction::Pause => {
@@ -130,16 +130,21 @@ fn step_question(action: &shared::WalletStepAction<'_>) -> String {
         }
     }
 }
-/// Run one owner step. The rail builds it from the policy file and the RPC endpoint, the owner
-/// key signs it, and the rail sends it to the network. Nothing asks the Allowit server: the
-/// server key that `rail trust` pinned is read from the local settings only, to check the
-/// policy file against it.
+/// Run one owner step. The rail builds it from the policy file and the RPC endpoint and states
+/// each transaction: its network, its wallet, the keys that it adds or removes, its amount and
+/// who receives it. The owner confirms that statement, the owner key signs the transaction, and
+/// the rail sends it to the network. `--yes` confirms each statement, which stderr shows
+/// without `-q`.
+/// Nothing asks the Allowit server: the server key that `rail trust` pinned is read from the
+/// local settings only, to check the policy file against it.
 fn step(a: &Step, action: shared::WalletStepAction<'_>, cx: &mut Ctx) -> Result<i32> {
     check(cx, &a.request_id)?;
+    // A run that cannot ask ends here, before any key or network access.
+    cx.can_confirm(&step_question(&action))?;
     let local = owner::load(cx, &a.owner_key)?;
     let document = read_input(&a.policy_file)?;
-    cx.confirm(&step_question(&action))?;
     let network = cx.rail()?.id;
+    let asking = std::cell::RefCell::new(&mut *cx);
     let out = shared::wallet_step(
         &local.context(""),
         shared::WalletStep {
@@ -147,6 +152,15 @@ fn step(a: &Step, action: shared::WalletStepAction<'_>, cx: &mut Ctx) -> Result<
             action,
             request_id: &a.request_id,
             fee_limit: &a.fee_limit,
+            confirm: &|statement| {
+                let mut cx = asking.borrow_mut();
+                if cx.global.yes {
+                    // The owner agreed before the run: the statement is this run's record.
+                    cx.out.progress(statement);
+                    crate::flush_stderr(&mut cx.out.stderr);
+                }
+                cx.confirm(statement)
+            },
         },
     )?;
     crate::receipt::show_owner(&mut cx.out, network, out);

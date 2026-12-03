@@ -623,8 +623,11 @@ server records it. The command exits 0 when every comparison matches and 5 when 
 document, for example when `WALLET` is the document from before an update.
 
 `policy pause`, `policy resume`, `policy withdraw` and `policy close` are the owner's steps on an installed wallet.
-They need no Allowit server. The rail builds each step from `WALLET` and the owner's RPC endpoint, the owner key
-signs it, and the CLI sends it to the network and reads its receipt there. The CLI signs in to no server and
+They need no Allowit server. The rail builds each transaction of a step from `WALLET` and the owner's RPC
+endpoint and states it: the network, the wallet, the agent key that it removes or adds, the amount and the owner
+who receives it. The CLI asks the owner to confirm that statement, the owner key signs the transaction, and the
+CLI sends it to the network and reads its receipt there. `--yes` confirms each statement, and stderr shows it.
+Without `--yes` and without a terminal, the command exits 2 before it reads a key or the network. The CLI signs in to no server and
 sends it nothing; it reads the server key that `rail trust` pinned from the local settings, to check `WALLET`
 against it. To stop a wallet and take the funds back, pause it, then withdraw:
 
@@ -633,13 +636,16 @@ allowit --rpc-url URL policy pause wallet.json --owner-key owner --request-id pa
 allowit --rpc-url URL policy withdraw wallet.json --owner-key owner --request-id return-0001 --fee-limit 100000 --yes
 ```
 
-`policy pause` ends the agent's payments, and `policy resume` allows them again. `policy withdraw` returns every
-spendable amount to the owner, or `--amount AMOUNT` of the installed asset; the wallet stays. `policy close`
-closes a Native wallet account: everything that it holds returns to the owner, and the account leaves the
-network. A contract wallet does not close. A step whose result the ledger already shows signs and sends nothing,
+`policy pause` ends the agent's payments, and `policy resume` allows them again. `policy withdraw` returns
+`--amount AMOUNT` of the installed asset to the owner. Without `--amount` it returns every spendable unit of the
+installed asset; from a contract wallet it also returns, as a second transaction, the XLM that the wallet holds
+for its fees. The wallet stays, and a Native wallet account keeps its reserve. `policy close` closes a Native
+wallet account: what it holds returns to the owner, and the account leaves the network. A contract wallet does not close. A step whose result the ledger already shows signs and sends nothing,
 and its output lists no transaction. `--fee-limit` bounds the fee of each transaction, in the rail's base units.
-Run an interrupted step again with the same `--request-id` and arguments: the CLI sends the saved signed
-transaction and asks for no second signature. `policy owner-status ID` reads its receipts. A rail without these
+Run an interrupted step again with the same `--request-id` and arguments. When the owner key already signed a
+transaction, the CLI sends that saved transaction again and asks nothing: this includes a transaction that the
+endpoint rejected. The CLI builds another transaction, and asks the owner again, only when none was signed, or
+when the saved one is past its time bound and either was never sent or the network proves that it never applied. `policy owner-status ID` reads its receipts. A rail without these
 steps exits 3.
 
 ## Owner capabilities and native policy binding
