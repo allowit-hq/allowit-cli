@@ -133,6 +133,21 @@ pub(crate) fn run(args: Args, cx: &mut Ctx) -> Result<i32> {
         (None, false) if portable.is_err() => Some(WalletKind::Native),
         (None, false) => None,
     };
+    // A selected rail (`--rail`, `ALLOWIT_RAIL` or `rail use`) holds the policy only in a kind
+    // that it offers: a check never passes a policy for a wallet that the rail cannot set up.
+    // The selection is read only when there is a kind to check, and a saved one only from a
+    // config location that exists: a source check creates no settings, and a missing config
+    // location is no saved selection. A location that exists and is no directory is read, so
+    // its error stands.
+    if let Some(kind) = kind {
+        let saved = cx.global.rail.is_some()
+            || cx.dir_path().is_ok_and(|dir| {
+                !matches!(std::fs::symlink_metadata(&dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            });
+        if let Some(rail) = if saved { cx.rail_opt()? } else { None } {
+            kinds::require(rail.id, kind)?;
+        }
+    }
     // The contract of a Custom wallet compiles the on-chain part of its one source. Core
     // derives it; a source whose part cannot be derived reaches no Custom wallet.
     let onchain = (kind == Some(WalletKind::Custom))

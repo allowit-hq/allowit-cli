@@ -711,18 +711,63 @@ fn a_native_draft_deploys_without_an_executable_and_a_contract_draft_needs_one()
             "{}",
             stderr(&contract)
         );
-        // A Native draft reaches the owner's confirmation, which names the account it creates and
-        // what its setup moves: the network's reserve and a fee float.
+        // A Native draft reaches the owner's confirmation: the rail's own question, where it
+        // states one, which names what its setup does on the ledger; otherwise the command's,
+        // which names the network and no effect.
         let native = deploy("native");
         assert_eq!(code(&native), Some(2), "{}", stderr(&native));
+        let asked = allowit_sdk::owner::question(
+            net,
+            allowit_sdk::owner::Question::NativeDeploy { amount: None },
+        )
+        .unwrap_or_else(|| {
+            format!(
+                "Set up this agent's wallet on {net} with one transaction that the owner signs and bind this exact policy to it"
+            )
+        });
         assert!(
-            stderr(&native).contains("Create this agent's wallet account on ")
-                && stderr(&native).contains(
-                    " from the owner's account, fund it with the network's reserve and a fee float, set its signers, and bind this exact policy to it: pass --yes to confirm"
-                ),
+            stderr(&native).contains(&format!("{asked}: pass --yes to confirm")),
             "{}",
             stderr(&native)
         );
+        // With an amount the question holds that amount, as a plain decimal.
+        let native_draft = || json!({"id": "policy-0001", "walletKind": "native"});
+        let funded = deploy_with("native", native_draft(), &["--amount", "2.5"]);
+        assert_eq!(code(&funded), Some(2), "{}", stderr(&funded));
+        let asked = allowit_sdk::owner::question(
+            net,
+            allowit_sdk::owner::Question::NativeDeploy {
+                amount: Some("2.5"),
+            },
+        )
+        .unwrap_or_else(|| {
+            format!(
+                "Set up this agent's wallet on {net} with one transaction that the owner signs, with 2.5 of the wallet's asset for the agent's payments, and bind this exact policy to it"
+            )
+        });
+        assert!(asked.contains("2.5"), "{asked}");
+        assert!(
+            stderr(&funded).contains(&format!("{asked}: pass --yes to confirm")),
+            "{}",
+            stderr(&funded)
+        );
+        // An amount that is no plain decimal is refused before the question and is not printed,
+        // as for `wallet setup`.
+        for amount in ["20\u{1b}[2K", "2,5", "1.2.3", "five", ".", "1.", ".5"] {
+            let refused = deploy_with("native", native_draft(), &["--amount", amount]);
+            assert_eq!(code(&refused), Some(2), "{}", stderr(&refused));
+            assert!(
+                stderr(&refused).contains("--amount takes a decimal amount"),
+                "{:?}",
+                stderr(&refused)
+            );
+            assert!(
+                !stderr(&refused).contains("pass --yes to confirm")
+                    && !stderr(&refused).contains('\u{1b}'),
+                "{:?}",
+                stderr(&refused)
+            );
+        }
     });
 }
 

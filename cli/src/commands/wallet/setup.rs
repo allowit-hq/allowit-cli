@@ -12,10 +12,11 @@ pub(crate) const EXAMPLES: &str = "Examples:\n  allowit --rpc-url URL wallet set
 /// the agent and the server pay only together. The owner names the asset of the wallet with
 /// `--asset`, and the setup signs only for that asset. With `--amount`, the setup makes that
 /// amount of the asset available for the agent's payments. What the transaction does for it on
-/// the ledger is the selected rail's, and the rail's documents state it: one rail moves the
-/// amount from the owner's account into the wallet, another approves it as the wallet's
-/// allowance and moves nothing. The server registers the wallet from the ledger and replies
-/// with its installation ID for `policy generate --installation`.
+/// the ledger is the selected rail's: one rail moves the amount from the owner's account into
+/// the wallet, another approves it as the wallet's allowance and moves nothing. This command
+/// states the rail's own words for it and asks before the owner signs. The server registers
+/// the wallet from the ledger and replies with its installation ID for
+/// `policy generate --installation`.
 #[derive(clap::Args, Debug)]
 pub(crate) struct Args {
     #[arg(long)]
@@ -61,9 +62,16 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     // setup signs for these values or refuses: the rail binds a request ID to its amount, and it
     // signs and resumes a setup only for the confirmed asset. Nothing is read before the
     // question, so no server chooses a word of it.
+    // The rail states what its setup signs, such as an account that it creates and funds or an
+    // allowance approval that moves no tokens. A rail that states nothing leaves this command's
+    // question, which names no effect on the ledger. Either question names the confirmed asset.
     let amount = a.amount.as_deref().map(shown_amount).transpose()?;
     let asset = confirmed(&a.asset, a.asset_issuer.as_deref())?;
-    cx.confirm(&question(context.network, &asset, amount))?;
+    let rail = allowit_sdk::owner::question(
+        context.network,
+        allowit_sdk::owner::Question::Setup { amount },
+    );
+    cx.confirm(&asked(context.network, &asset, amount, rail))?;
     cx.out.value(&allowit_sdk::owner::setup(
         &context,
         allowit_sdk::owner::Setup {
@@ -86,7 +94,7 @@ fn shown<'a>(value: &'a str, flag: &str, form: &str, allowed: fn(char) -> bool) 
     }
     Ok(value)
 }
-fn shown_amount(amount: &str) -> Result<&str> {
+pub(crate) fn shown_amount(amount: &str) -> Result<&str> {
     shown(
         amount,
         "--amount",
@@ -94,7 +102,13 @@ fn shown_amount(amount: &str) -> Result<&str> {
         |c| c.is_ascii_digit() || c == '.',
     )
     .and_then(|amount| {
-        if amount.matches('.').count() > 1 {
+        // A digit stands on each side of the point: "." and "1." and ".5" are no amount to show.
+        let whole = |part: &str| !part.is_empty();
+        let plain = match amount.split_once('.') {
+            None => true,
+            Some((before, after)) => whole(before) && whole(after) && !after.contains('.'),
+        };
+        if !plain {
             return Err(Error::usage(
                 "--amount takes a decimal amount: digits and one point",
             ));
@@ -117,14 +131,38 @@ fn confirmed(asset: &str, issuer: Option<&str>) -> Result<NativeWalletAsset> {
             .map(Into::into),
     })
 }
-/// The question of a setup: its network, the asset that the owner confirms for the wallet and
-/// the amount. What the setup does on the ledger is the rail's to state, so this names no
-/// transfer, reserve or approval.
-fn question(network: &str, asset: &NativeWalletAsset, amount: Option<&str>) -> String {
-    let asset = match &asset.issuer {
+/// The asset as a question names it: its code, and the issuer of an issued asset in full.
+fn named(asset: &NativeWalletAsset) -> String {
+    match &asset.issuer {
         Some(issuer) => format!("{} of issuer {issuer}", asset.symbol),
         None => asset.symbol.clone(),
-    };
+    }
+}
+/// What the owner confirms before a setup. `rail` is the selected rail's statement of what its
+/// setup signs: it names the network and the amount in the rail's words, and this command adds
+/// the asset that the owner confirms for the wallet. A rail that states nothing leaves this
+/// command's own [`question`].
+fn asked(
+    network: &str,
+    asset: &NativeWalletAsset,
+    amount: Option<&str>,
+    rail: Option<String>,
+) -> String {
+    match rail {
+        // A rail's statement that ends with a period gets no second one.
+        Some(rail) => format!(
+            "{}. The wallet's asset is {}",
+            rail.trim_end_matches('.'),
+            named(asset)
+        ),
+        None => question(network, asset, amount),
+    }
+}
+/// The question of a setup whose rail states none: its network, the asset that the owner
+/// confirms for the wallet and the amount. What the setup does on the ledger is the rail's to
+/// state, so this names no transfer, reserve or approval.
+fn question(network: &str, asset: &NativeWalletAsset, amount: Option<&str>) -> String {
+    let asset = named(asset);
     match amount {
         Some(amount) => format!(
             "Set up this agent's wallet on {network} for {asset} with one transaction that the owner signs, with the amount {amount} for the agent's payments"
@@ -136,7 +174,7 @@ fn question(network: &str, asset: &NativeWalletAsset, amount: Option<&str>) -> S
 }
 #[cfg(test)]
 mod tests {
-    use super::{NativeWalletAsset, confirmed, question, shown_amount};
+    use super::{NativeWalletAsset, asked, confirmed, question, shown_amount};
 
     /// The owner confirms the network, the asset (the code, and the issuer of an issued asset
     /// in full) and the amount. The question states no effect on the ledger: that is the rail's.
@@ -175,10 +213,49 @@ mod tests {
             }
         }
     }
+    /// A rail's statement of what its setup signs is the question, and the asset that the owner
+    /// confirms follows it. Without one the command asks its own question.
+    #[test]
+    fn a_rails_question_is_asked_with_the_confirmed_asset() {
+        let issued = confirmed("TEST", Some("ISSUER1")).unwrap();
+        let own = confirmed("OWN", None).unwrap();
+        assert_eq!(
+            asked(
+                "net:test",
+                &issued,
+                Some("20"),
+                Some("The rail's words".into())
+            ),
+            "The rail's words. The wallet's asset is TEST of issuer ISSUER1"
+        );
+        assert_eq!(
+            asked("net:test", &own, None, Some("The rail's words".into())),
+            "The rail's words. The wallet's asset is OWN"
+        );
+        assert_eq!(
+            asked("net:test", &own, None, Some("The rail's words.".into())),
+            "The rail's words. The wallet's asset is OWN"
+        );
+        assert_eq!(
+            asked("net:test", &own, Some("20"), None),
+            question("net:test", &own, Some("20"))
+        );
+    }
     /// A value that could change how the question reads is refused, and its text is not shown.
     #[test]
     fn a_value_that_is_not_plain_is_refused_before_the_question() {
-        for amount in ["", "20\u{1b}[2K", "20 ", "2,0", "1.2.3", "-1", "１"] {
+        for amount in [
+            "",
+            "20\u{1b}[2K",
+            "20 ",
+            "2,0",
+            "1.2.3",
+            "-1",
+            "１",
+            ".",
+            "1.",
+            ".5",
+        ] {
             let refused = shown_amount(amount).unwrap_err();
             assert_eq!(
                 refused.message,
