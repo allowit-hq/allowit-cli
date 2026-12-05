@@ -94,7 +94,7 @@ fn shown<'a>(value: &'a str, flag: &str, form: &str, allowed: fn(char) -> bool) 
     }
     Ok(value)
 }
-fn shown_amount(amount: &str) -> Result<&str> {
+pub(crate) fn shown_amount(amount: &str) -> Result<&str> {
     shown(
         amount,
         "--amount",

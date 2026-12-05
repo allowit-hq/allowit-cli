@@ -254,22 +254,24 @@ pub(crate) fn deploy(a: Deploy, cx: &mut Ctx) -> Result<i32> {
         }
     };
     let context = local.context(&a.session.origin);
+    // The question of a Native deployment shows the amount as the owner typed it. As for
+    // `wallet setup`, a text that is no plain decimal is refused before the question, so the
+    // question holds a decimal and nothing that could change how it reads.
+    let shown = match (native, a.amount.as_deref()) {
+        (true, Some(amount)) => Some(crate::commands::wallet::setup::shown_amount(amount)?),
+        _ => a.amount.as_deref(),
+    };
     // A Native deployment's rail states what it signs; a rail that states nothing leaves this
     // command's question, which names no effect on the ledger.
     let rail_question = native
         .then(|| {
             allowit_sdk::owner::question(
                 context.network,
-                allowit_sdk::owner::Question::NativeDeploy {
-                    amount: a.amount.as_deref(),
-                },
+                allowit_sdk::owner::Question::NativeDeploy { amount: shown },
             )
         })
         .flatten();
-    cx.confirm(
-        &rail_question
-            .unwrap_or_else(|| deploy_question(native, context.network, a.amount.as_deref())),
-    )?;
+    cx.confirm(&rail_question.unwrap_or_else(|| deploy_question(native, context.network, shown)))?;
     let network = cx.rail()?.id;
     let out = shared::deploy(
         &context,
