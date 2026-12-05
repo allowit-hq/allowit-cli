@@ -46,7 +46,9 @@ fn setup(rail: &Rail<'_>, name: &str, extra: &[&str]) -> (std::process::Output, 
 
 /// Without `--yes` and without a terminal, the setup names its network, the asset that the owner
 /// named and its amount, and asks for `--yes` before it reaches the server: nothing signs the
-/// owner in before the answer. The question states no effect on the ledger, which is the rail's.
+/// owner in before the answer. A rail that states what its setup signs gives the question, and
+/// the asset that the owner named follows it. The command's own question, for a rail that states
+/// nothing, names no effect on the ledger.
 #[test]
 #[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn a_setup_without_yes_names_its_network_amount_and_asset_and_reaches_no_server() {

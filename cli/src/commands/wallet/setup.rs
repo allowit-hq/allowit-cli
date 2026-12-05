@@ -14,8 +14,9 @@ pub(crate) const EXAMPLES: &str = "Examples:\n  allowit --rpc-url URL wallet set
 /// amount of the asset available for the agent's payments. What the transaction does for it on
 /// the ledger is the selected rail's: one rail moves the amount from the owner's account into
 /// the wallet, another approves it as the wallet's allowance and moves nothing. This command
-/// states the rail's own words for it and asks before the owner signs. The server registers the wallet from the ledger and replies
-/// with its installation ID for `policy generate --installation`.
+/// states the rail's own words for it and asks before the owner signs. The server registers
+/// the wallet from the ledger and replies with its installation ID for
+/// `policy generate --installation`.
 #[derive(clap::Args, Debug)]
 pub(crate) struct Args {
     #[arg(long)]
@@ -142,7 +143,12 @@ fn asked(
     rail: Option<String>,
 ) -> String {
     match rail {
-        Some(rail) => format!("{rail}. The wallet's asset is {}", named(asset)),
+        // A rail's statement that ends with a period gets no second one.
+        Some(rail) => format!(
+            "{}. The wallet's asset is {}",
+            rail.trim_end_matches('.'),
+            named(asset)
+        ),
         None => question(network, asset, amount),
     }
 }
@@ -218,6 +224,10 @@ mod tests {
         );
         assert_eq!(
             asked("net:test", &own, None, Some("The rail's words".into())),
+            "The rail's words. The wallet's asset is OWN"
+        );
+        assert_eq!(
+            asked("net:test", &own, None, Some("The rail's words.".into())),
             "The rail's words. The wallet's asset is OWN"
         );
         assert_eq!(
