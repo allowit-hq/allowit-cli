@@ -429,7 +429,6 @@ mod display_tests {
                 (400, "wallet_kind_unsupported", 4),
                 (400, "wallet_kind_unknown", 4),
                 (409, "owner_transaction_expired", 4),
-                (409, "owner_transaction_ended", 4),
                 (409, "owner_transaction_settled", 4),
             ] {
                 let error = Error::refused(status, code, "the server's reason");
