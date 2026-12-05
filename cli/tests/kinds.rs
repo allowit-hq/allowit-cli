@@ -467,6 +467,144 @@ fn wallet_show_prints_each_param_in_human_units_with_the_asset_unit() {
     });
 }
 
+/// TASK-1333: an owner command acts on the workflow that `--request-id` names. A JSON error of
+/// the command holds that ID in `request_id`, so the reader resumes the same workflow. Each
+/// command here is refused after its ID is read and before any key or network access.
+#[test]
+fn an_owner_commands_json_error_names_its_workflow_id() {
+    every_rail(|rail| {
+        let mut sandbox = Sandbox::new("owner-error-id");
+        // A server that nothing answers.
+        sandbox.set("ALLOWIT_URL", "http://127.0.0.1:9");
+        let server = rail.account(13).0;
+        sandbox.ok(&["rail", "use", rail.network]);
+        let file = sandbox.private_file("policy.json", &json!({"id": "policy-0001"}).to_string());
+        let file = file.to_str().unwrap();
+        let session = |id: &'static str| {
+            [
+                "--owner-key",
+                "owner",
+                "--origin",
+                "http://localhost:5173",
+                "--request-id",
+                id,
+            ]
+        };
+        let commands: [(&str, Vec<&str>); 4] = [
+            (
+                "deploy-0001",
+                [
+                    &["policy", "deploy", file][..],
+                    &session("deploy-0001"),
+                    &["--agent-key", "agent", "--server", &server],
+                    &["--fee-limit", "2000000000"],
+                ]
+                .concat(),
+            ),
+            (
+                "fund-0001",
+                [
+                    &["policy", "fund", file][..],
+                    &session("fund-0001"),
+                    &["--amount", "1", "--fee-limit", "2000000000"],
+                ]
+                .concat(),
+            ),
+            (
+                "activate-0001",
+                [&["policy", "activate", file][..], &session("activate-0001")].concat(),
+            ),
+            (
+                "update-0001",
+                [
+                    &["policy", "update", file, "payment_limit", "5"][..],
+                    &session("update-0001"),
+                    &["--fee-limit", "2000000000"],
+                ]
+                .concat(),
+            ),
+        ];
+        for (id, command) in commands {
+            // An owner command takes its wallet from the policy file: `--wallet` is refused.
+            let args = [&["--json", "--wallet", "other"][..], &command].concat();
+            let refused = sandbox.run(&args);
+            assert_eq!(code(&refused), Some(2), "{id}: {}", stderr(&refused));
+            let error: Value = serde_json::from_str(stderr(&refused).trim())
+                .unwrap_or_else(|_| panic!("{id}: {}", stderr(&refused)));
+            assert_eq!(error["error"]["request_id"], id, "{error}");
+            assert_eq!(
+                error["error"]["message"],
+                "Owner commands use the explicit policy file. Omit --wallet."
+            );
+        }
+        // An ID that is no workflow ID is not reported as one.
+        let invalid = sandbox.run(&[
+            "--json",
+            "policy",
+            "activate",
+            file,
+            "--owner-key",
+            "owner",
+            "--origin",
+            "http://localhost:5173",
+            "--request-id",
+            "x",
+        ]);
+        assert_eq!(code(&invalid), Some(2), "{}", stderr(&invalid));
+        let error: Value = serde_json::from_str(stderr(&invalid).trim()).unwrap();
+        assert_eq!(error["error"]["request_id"], Value::Null, "{error}");
+        // `wallet setup` names its workflow before anything else, so every later error holds it.
+        // It reports no text of another form as a workflow ID.
+        let unformed = sandbox.run(&[
+            "--json",
+            "--rpc-url",
+            "http://127.0.0.1:9",
+            "wallet",
+            "setup",
+            "--owner-key",
+            "absent",
+            "--origin",
+            "http://localhost:5173",
+            "--agent-key",
+            "agent",
+            "--server",
+            &server,
+            "--request-id",
+            "x",
+            "--asset",
+            "TEST",
+        ]);
+        assert_ne!(code(&unformed), Some(0), "{}", stderr(&unformed));
+        let error: Value = serde_json::from_str(stderr(&unformed).trim())
+            .unwrap_or_else(|_| panic!("{}", stderr(&unformed)));
+        assert_eq!(error["error"]["request_id"], Value::Null, "{error}");
+        sandbox.ok(&["keys", "generate", "owner"]);
+        sandbox.ok(&["keys", "generate", "agent"]);
+        let setup = sandbox.run(&[
+            "--json",
+            "--rpc-url",
+            "http://127.0.0.1:9",
+            "wallet",
+            "setup",
+            "--owner-key",
+            "owner",
+            "--origin",
+            "http://localhost:5173",
+            "--agent-key",
+            "agent",
+            "--server",
+            &server,
+            "--request-id",
+            "setup-0001",
+            "--asset",
+            "TEST",
+        ]);
+        assert_ne!(code(&setup), Some(0), "{}", stderr(&setup));
+        let error: Value = serde_json::from_str(stderr(&setup).trim())
+            .unwrap_or_else(|_| panic!("{}", stderr(&setup)));
+        assert_eq!(error["error"]["request_id"], "setup-0001", "{error}");
+    });
+}
 /// `policy deploy` reads the bound kind of the draft. A Native draft deploys the agent's own
 /// account and takes no executable; a contract wallet draft without its reviewed code is refused
 /// before any key or network access.
@@ -592,5 +730,94 @@ fn a_native_draft_deploys_without_an_executable_and_a_contract_draft_needs_one()
             "{}",
             stderr(&native)
         );
+    });
+}
+
+/// TASK-1157: `policy pause`, `resume`, `withdraw` and `close` are owner steps that need no
+/// Allowit server. A run that cannot ask the owner, with no `--yes` and no terminal, ends
+/// before any key or network access and names what the command does. With `--yes`, a policy
+/// file that is no installation is refused by the rail before it states any transaction, or
+/// the rail has no such step: no command signs in to the server, whose address answers nothing
+/// here, and none asks for a sign-in origin. The rail's own statement of each transaction,
+/// which the owner confirms before the key signs, is the subject of the rail's tests.
+#[test]
+fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
+    every_rail(|rail| {
+        let net = rail.network;
+        let mut sandbox = Sandbox::new("owner-steps");
+        sandbox.set("ALLOWIT_URL", "http://127.0.0.1:9");
+        let server = rail.account(13).0;
+        sandbox.ok(&["rail", "use", net]);
+        sandbox.ok(&["rail", "trust", "http://127.0.0.1:9", &server]);
+        sandbox.ok(&["keys", "generate", "owner"]);
+        let document = sandbox.private_file("wallet.json", "{}");
+        let step = |verb: &str, extra: &[&str]| {
+            let mut args = vec![
+                "--rpc-url",
+                "http://127.0.0.1:9",
+                "policy",
+                verb,
+                document.to_str().unwrap(),
+                "--owner-key",
+                "owner",
+                "--request-id",
+                "step-0001",
+                "--fee-limit",
+                "100000",
+            ];
+            args.extend_from_slice(extra);
+            sandbox.run(&args)
+        };
+        for (verb, extra, question) in [
+            (
+                "pause",
+                &[][..],
+                "Pause this wallet with the owner key: the agent can no longer pay",
+            ),
+            (
+                "resume",
+                &[][..],
+                "Resume this wallet with the owner key: the agent can pay again",
+            ),
+            (
+                "withdraw",
+                &[][..],
+                "Return every spendable amount from this wallet to the owner",
+            ),
+            (
+                "withdraw",
+                &["--amount", "2.5"][..],
+                "Return 2.5 of the wallet's asset from this wallet to the owner",
+            ),
+            (
+                "close",
+                &[][..],
+                "Close this wallet account: everything that it holds returns to the owner",
+            ),
+        ] {
+            let asked = step(verb, extra);
+            assert_eq!(code(&asked), Some(2), "{verb}: {}", stderr(&asked));
+            assert!(
+                stderr(&asked).contains(&format!("{question}: pass --yes to confirm")),
+                "{verb}: {}",
+                stderr(&asked)
+            );
+            let mut confirmed = extra.to_vec();
+            confirmed.push("--yes");
+            let refused = step(verb, &confirmed);
+            // The rail's refusal of the document (2), or of a step that it does not have (3).
+            assert!(
+                matches!(code(&refused), Some(2 | 3)),
+                "{verb}: {}",
+                stderr(&refused)
+            );
+            let text = stderr(&refused);
+            assert!(!text.contains("pass --yes to confirm"), "{verb}: {text}");
+            assert!(!text.contains("127.0.0.1:9"), "{verb}: {text}");
+        }
+        // The steps take no sign-in origin: no server session exists for them.
+        let origin = step("pause", &["--origin", "http://localhost:5173"]);
+        assert_eq!(code(&origin), Some(2), "{}", stderr(&origin));
+        assert!(stderr(&origin).contains("--origin"), "{}", stderr(&origin));
     });
 }

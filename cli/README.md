@@ -114,7 +114,7 @@ allowit keys ls | show NAME | fund NAME | export NAME | rm NAME
 allowit config show | path
 allowit wallet ls | show | use ADDR [--profile VERSION]
 allowit wallet import PROFILE_FILE | --policy POLICY_ID
-allowit wallet setup --owner-key NAME --agent-key NAME --server ADDR --request-id ID [--amount AMOUNT]
+allowit wallet setup --owner-key NAME --agent-key NAME --server ADDR --request-id ID --asset CODE [--asset-issuer ISSUER] [--amount AMOUNT]
 allowit policy kinds [--server]
 allowit policy generate --owner-key NAME --origin ORIGIN --kind native|simple|standard|custom (--new-wallet | --installation ID) PROMPT
 allowit policy show [--source]
@@ -130,6 +130,10 @@ allowit policy params set DRAFT KEY VALUE [KEY VALUE]... --owner-key NAME --orig
 allowit policy revise DRAFT --instruction TEXT --owner-key NAME --origin ORIGIN
 allowit policy update WALLET KEY VALUE [KEY VALUE]... --owner-key NAME --origin ORIGIN --request-id ID --fee-limit FEE [--expected-revision N]
 allowit policy verify WALLET --owner-key NAME
+allowit policy pause WALLET --owner-key NAME --request-id ID --fee-limit FEE
+allowit policy resume WALLET --owner-key NAME --request-id ID --fee-limit FEE
+allowit policy withdraw WALLET --owner-key NAME --request-id ID --fee-limit FEE [--amount AMOUNT]
+allowit policy close WALLET --owner-key NAME --request-id ID --fee-limit FEE
 allowit policy export-pair DOCUMENT
 allowit policy rate POLICY_ID REQUEST_ID [--signal suitability|delivery|quality --vote good|bad] --owner-key NAME --origin ORIGIN
 allowit exec --op transfer --to DESTINATION --amount ASSET:5 --request-id pay-0001
@@ -411,6 +415,10 @@ material. Calling paid remote MCP servers (payment inside an MCP session) is not
 Data goes to stdout. Diagnostics, generated request IDs and the progress of long steps go to stderr.
 `-q` drops progress. With `--json`, progress is silent unless `-v` is set; each step is then one `{"progress":{"message":…}}` object on stderr.
 A typed server refusal keeps the server's code: text prints `error: CODE: MESSAGE`, and the JSON error has `api_code`.
+A command that acts on a request or an owner workflow puts its ID in `request_id` of every JSON error from the point
+where it has admitted the ID: `exec`, `status`, `policy deploy`, `policy fund`, `policy activate`, `policy update` and
+`wallet setup`. An error before that point has `"request_id": null`: a missing argument, an ID of another form, and for
+`exec` an error before its wallet is bound. An owner workflow resumes with the same ID and arguments.
 A command that needs the server uses the production origin when `ALLOWIT_URL` is not set, and names the origin when `rail trust` has no key for it.
 Output is text, also when piped. Only `--json` selects JSON. `NO_DNA` disables prompts and color and makes `--json` output compact.
 `--build-only` prints the unsigned request in the same format. Destructive commands need `--yes` without a terminal.
@@ -530,7 +538,7 @@ allowit policy build POLICY_ID --owner-key owner --origin ORIGIN --out wallet.co
 
 The command prints the `code hash`. A revised policy source needs a new build.
 
-For an account policy drafted for an installation, configure native roles with `wallet setup` before activation.
+For an account policy drafted for an installation, configure native roles with `wallet setup` before activation. The owner names the asset of the wallet with `--asset` and, for an issued asset, `--asset-issuer`: every setup needs it. The question names the network, that asset and the amount of `--amount`, and the setup signs and resumes only for that asset. What the setup does with the amount on the ledger is the selected rail's, and the rail's documents state it: one rail moves the amount from the owner's account into the wallet, another approves it as the wallet's allowance and moves nothing. A server's wallet template that names another asset is refused with the code `asset_mismatch`, and the refusal names both assets; a setup that the request ID signed before for another asset is refused too.
 The selected capability validates addresses, fee units, executable format and native signing intent.
 Use each command’s `--help` for its required files and flags.
 `policy owner-status ID` reads original owner receipts without the owner key or a new signature.
@@ -613,6 +621,32 @@ configuration revision, the pause flag, the installed params and the counters (`
 `spentDay`, `calls` and `nonce`). `countersFrom` is `ledger` when the wallet records its usage and `server` when the
 server records it. The command exits 0 when every comparison matches and 5 when the ledger differs from the
 document, for example when `WALLET` is the document from before an update.
+
+`policy pause`, `policy resume`, `policy withdraw` and `policy close` are the owner's steps on an installed wallet.
+They need no Allowit server. The rail builds each transaction of a step from `WALLET` and the owner's RPC
+endpoint and states it: the network, the wallet, the agent key that it removes or adds, the amount and the owner
+who receives it. The CLI asks the owner to confirm that statement, the owner key signs the transaction, and the
+CLI sends it to the network and reads its receipt there. `--yes` confirms each statement, and stderr shows it.
+Without `--yes` and without a terminal, the command exits 2 before it reads a key or the network. The CLI signs in to no server and
+sends it nothing; it reads the server key that `rail trust` pinned from the local settings, to check `WALLET`
+against it. To stop a wallet and take the funds back, pause it, then withdraw:
+
+```sh
+allowit --rpc-url URL policy pause wallet.json --owner-key owner --request-id pause-0001 --fee-limit 100000 --yes
+allowit --rpc-url URL policy withdraw wallet.json --owner-key owner --request-id return-0001 --fee-limit 100000 --yes
+```
+
+`policy pause` ends the agent's payments, and `policy resume` allows them again. `policy withdraw` returns
+`--amount AMOUNT` of the installed asset to the owner. Without `--amount` it returns every spendable unit of the
+installed asset; from a contract wallet it also returns, as a second transaction, the XLM that the wallet holds
+for its fees. The wallet stays, and a Native wallet account keeps its reserve. `policy close` closes a Native
+wallet account: what it holds returns to the owner, and the account leaves the network. A contract wallet does not close. A step whose result the ledger already shows signs and sends nothing,
+and its output lists no transaction. `--fee-limit` bounds the fee of each transaction, in the rail's base units.
+Run an interrupted step again with the same `--request-id` and arguments. When the owner key already signed a
+transaction, the CLI sends that saved transaction again and asks nothing: this includes a transaction that the
+endpoint rejected. The CLI builds another transaction, and asks the owner again, only when none was signed, or
+when the saved one is past its time bound and either was never sent or the network proves that it never applied. `policy owner-status ID` reads its receipts. A rail without these
+steps exits 3.
 
 ## Owner capabilities and native policy binding
 
