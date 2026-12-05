@@ -85,6 +85,102 @@ pub(crate) struct Export {
     #[arg(long)]
     pub activation_id: String,
 }
+/// One owner step on an installed wallet with the owner's key and RPC endpoint alone
+#[derive(clap::Args, Debug)]
+pub(crate) struct Step {
+    /// Public selection from deployment, funding or an update
+    pub policy_file: PathBuf,
+    /// Named local owner key, independent of the selected agent key
+    #[arg(long)]
+    pub owner_key: String,
+    /// Stable workflow ID; resume with the same ID and arguments
+    #[arg(long)]
+    pub request_id: String,
+    /// Fee ceiling of each transaction in the selected rail's base units
+    #[arg(long)]
+    pub fee_limit: String,
+}
+#[derive(clap::Args, Debug)]
+pub(crate) struct Withdraw {
+    #[command(flatten)]
+    pub step: Step,
+    /// Positive decimal amount of the installed asset; without it, every spendable amount returns
+    #[arg(long)]
+    pub amount: Option<String>,
+}
+pub(crate) const STEP_EXAMPLES: &str = "Examples:\n  allowit --rpc-url URL policy pause wallet.json --owner-key owner --request-id pause-0001 --fee-limit 100000 --yes\n  allowit --rpc-url URL policy withdraw wallet.json --owner-key owner --request-id return-0001 --fee-limit 100000 --yes";
+/// What an owner step does, for a run that cannot ask the owner: it has no `--yes` and no
+/// terminal. The rail states each transaction itself before the key signs it.
+fn step_question(action: &shared::WalletStepAction<'_>) -> String {
+    match action {
+        shared::WalletStepAction::Pause => {
+            "Pause this wallet with the owner key: the agent can no longer pay".into()
+        }
+        shared::WalletStepAction::Resume => {
+            "Resume this wallet with the owner key: the agent can pay again".into()
+        }
+        shared::WalletStepAction::Withdraw { amount: None } => {
+            "Return every spendable amount from this wallet to the owner".into()
+        }
+        shared::WalletStepAction::Withdraw {
+            amount: Some(amount),
+        } => format!("Return {amount} of the wallet's asset from this wallet to the owner"),
+        shared::WalletStepAction::Close => {
+            "Close this wallet account: everything that it holds returns to the owner".into()
+        }
+    }
+}
+/// Run one owner step. The rail builds it from the policy file and the RPC endpoint and states
+/// each transaction: its network, its wallet, the keys that it adds or removes, its amount and
+/// who receives it. The owner confirms that statement, the owner key signs the transaction, and
+/// the rail sends it to the network. `--yes` confirms each statement, which stderr shows
+/// without `-q`.
+/// Nothing asks the Allowit server: the server key that `rail trust` pinned is read from the
+/// local settings only, to check the policy file against it.
+fn step(a: &Step, action: shared::WalletStepAction<'_>, cx: &mut Ctx) -> Result<i32> {
+    check(cx, &a.request_id)?;
+    // A run that cannot ask ends here, before any key or network access.
+    cx.can_confirm(&step_question(&action))?;
+    let local = owner::load(cx, &a.owner_key)?;
+    let document = read_input(&a.policy_file)?;
+    let network = cx.rail()?.id;
+    let asking = std::cell::RefCell::new(&mut *cx);
+    let out = shared::wallet_step(
+        &local.context(""),
+        shared::WalletStep {
+            document: &document,
+            action,
+            request_id: &a.request_id,
+            fee_limit: &a.fee_limit,
+            confirm: &|statement| {
+                let mut cx = asking.borrow_mut();
+                if cx.global.yes {
+                    // The owner agreed before the run: the statement is this run's record.
+                    cx.out.progress(statement);
+                    crate::flush_stderr(&mut cx.out.stderr);
+                }
+                cx.confirm(statement)
+            },
+        },
+    )?;
+    crate::receipt::show_owner(&mut cx.out, network, out);
+    Ok(0)
+}
+pub(crate) fn pause(a: Step, cx: &mut Ctx) -> Result<i32> {
+    step(&a, shared::WalletStepAction::Pause, cx)
+}
+pub(crate) fn resume(a: Step, cx: &mut Ctx) -> Result<i32> {
+    step(&a, shared::WalletStepAction::Resume, cx)
+}
+pub(crate) fn withdraw(a: Withdraw, cx: &mut Ctx) -> Result<i32> {
+    let action = shared::WalletStepAction::Withdraw {
+        amount: a.amount.as_deref(),
+    };
+    step(&a.step, action, cx)
+}
+pub(crate) fn close(a: Step, cx: &mut Ctx) -> Result<i32> {
+    step(&a, shared::WalletStepAction::Close, cx)
+}
 /// Admit the workflow ID of an owner command. Every later error of the command names that ID in
 /// its JSON form (`request_id`), so the reader resumes the same workflow.
 pub(crate) fn check(cx: &mut Ctx, id: &str) -> Result<()> {
@@ -248,7 +344,39 @@ pub(crate) fn status(a: Status, cx: &mut Ctx) -> Result<i32> {
 }
 #[cfg(test)]
 mod tests {
-    use super::deploy_question;
+    use super::{deploy_question, shared::WalletStepAction, step_question};
+
+    /// TASK-1157: the owner confirms what each step does to the wallet, with the amount of a
+    /// stated return.
+    #[test]
+    fn an_owner_step_names_what_it_does_to_the_wallet() {
+        for (action, question) in [
+            (
+                WalletStepAction::Pause,
+                "Pause this wallet with the owner key: the agent can no longer pay",
+            ),
+            (
+                WalletStepAction::Resume,
+                "Resume this wallet with the owner key: the agent can pay again",
+            ),
+            (
+                WalletStepAction::Withdraw { amount: None },
+                "Return every spendable amount from this wallet to the owner",
+            ),
+            (
+                WalletStepAction::Withdraw {
+                    amount: Some("2.5"),
+                },
+                "Return 2.5 of the wallet's asset from this wallet to the owner",
+            ),
+            (
+                WalletStepAction::Close,
+                "Close this wallet account: everything that it holds returns to the owner",
+            ),
+        ] {
+            assert_eq!(step_question(&action), question);
+        }
+    }
 
     /// The owner of a Native deployment confirms the network, the amount and the reserve with the
     /// fee float that its setup moves; a contract wallet's question does not change.

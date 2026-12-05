@@ -725,3 +725,92 @@ fn a_native_draft_deploys_without_an_executable_and_a_contract_draft_needs_one()
         );
     });
 }
+
+/// TASK-1157: `policy pause`, `resume`, `withdraw` and `close` are owner steps that need no
+/// Allowit server. A run that cannot ask the owner, with no `--yes` and no terminal, ends
+/// before any key or network access and names what the command does. With `--yes`, a policy
+/// file that is no installation is refused by the rail before it states any transaction, or
+/// the rail has no such step: no command signs in to the server, whose address answers nothing
+/// here, and none asks for a sign-in origin. The rail's own statement of each transaction,
+/// which the owner confirms before the key signs, is the subject of the rail's tests.
+#[test]
+fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
+    every_rail(|rail| {
+        let net = rail.network;
+        let mut sandbox = Sandbox::new("owner-steps");
+        sandbox.set("ALLOWIT_URL", "http://127.0.0.1:9");
+        let server = rail.account(13).0;
+        sandbox.ok(&["rail", "use", net]);
+        sandbox.ok(&["rail", "trust", "http://127.0.0.1:9", &server]);
+        sandbox.ok(&["keys", "generate", "owner"]);
+        let document = sandbox.private_file("wallet.json", "{}");
+        let step = |verb: &str, extra: &[&str]| {
+            let mut args = vec![
+                "--rpc-url",
+                "http://127.0.0.1:9",
+                "policy",
+                verb,
+                document.to_str().unwrap(),
+                "--owner-key",
+                "owner",
+                "--request-id",
+                "step-0001",
+                "--fee-limit",
+                "100000",
+            ];
+            args.extend_from_slice(extra);
+            sandbox.run(&args)
+        };
+        for (verb, extra, question) in [
+            (
+                "pause",
+                &[][..],
+                "Pause this wallet with the owner key: the agent can no longer pay",
+            ),
+            (
+                "resume",
+                &[][..],
+                "Resume this wallet with the owner key: the agent can pay again",
+            ),
+            (
+                "withdraw",
+                &[][..],
+                "Return every spendable amount from this wallet to the owner",
+            ),
+            (
+                "withdraw",
+                &["--amount", "2.5"][..],
+                "Return 2.5 of the wallet's asset from this wallet to the owner",
+            ),
+            (
+                "close",
+                &[][..],
+                "Close this wallet account: everything that it holds returns to the owner",
+            ),
+        ] {
+            let asked = step(verb, extra);
+            assert_eq!(code(&asked), Some(2), "{verb}: {}", stderr(&asked));
+            assert!(
+                stderr(&asked).contains(&format!("{question}: pass --yes to confirm")),
+                "{verb}: {}",
+                stderr(&asked)
+            );
+            let mut confirmed = extra.to_vec();
+            confirmed.push("--yes");
+            let refused = step(verb, &confirmed);
+            // The rail's refusal of the document (2), or of a step that it does not have (3).
+            assert!(
+                matches!(code(&refused), Some(2 | 3)),
+                "{verb}: {}",
+                stderr(&refused)
+            );
+            let text = stderr(&refused);
+            assert!(!text.contains("pass --yes to confirm"), "{verb}: {text}");
+            assert!(!text.contains("127.0.0.1:9"), "{verb}: {text}");
+        }
+        // The steps take no sign-in origin: no server session exists for them.
+        let origin = step("pause", &["--origin", "http://localhost:5173"]);
+        assert_eq!(code(&origin), Some(2), "{}", stderr(&origin));
+        assert!(stderr(&origin).contains("--origin"), "{}", stderr(&origin));
+    });
+}
