@@ -753,7 +753,7 @@ fn a_native_draft_deploys_without_an_executable_and_a_contract_draft_needs_one()
         );
         // An amount that is no plain decimal is refused before the question and is not printed,
         // as for `wallet setup`.
-        for amount in ["20\u{1b}[2K", "2,5", "1.2.3", "five"] {
+        for amount in ["20\u{1b}[2K", "2,5", "1.2.3", "five", ".", "1.", ".5"] {
             let refused = deploy_with("native", native_draft(), &["--amount", amount]);
             assert_eq!(code(&refused), Some(2), "{}", stderr(&refused));
             assert!(

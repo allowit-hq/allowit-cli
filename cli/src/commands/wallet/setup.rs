@@ -102,7 +102,13 @@ pub(crate) fn shown_amount(amount: &str) -> Result<&str> {
         |c| c.is_ascii_digit() || c == '.',
     )
     .and_then(|amount| {
-        if amount.matches('.').count() > 1 {
+        // A digit stands on each side of the point: "." and "1." and ".5" are no amount to show.
+        let whole = |part: &str| !part.is_empty();
+        let plain = match amount.split_once('.') {
+            None => true,
+            Some((before, after)) => whole(before) && whole(after) && !after.contains('.'),
+        };
+        if !plain {
             return Err(Error::usage(
                 "--amount takes a decimal amount: digits and one point",
             ));
@@ -238,7 +244,18 @@ mod tests {
     /// A value that could change how the question reads is refused, and its text is not shown.
     #[test]
     fn a_value_that_is_not_plain_is_refused_before_the_question() {
-        for amount in ["", "20\u{1b}[2K", "20 ", "2,0", "1.2.3", "-1", "１"] {
+        for amount in [
+            "",
+            "20\u{1b}[2K",
+            "20 ",
+            "2,0",
+            "1.2.3",
+            "-1",
+            "１",
+            ".",
+            "1.",
+            ".5",
+        ] {
             let refused = shown_amount(amount).unwrap_err();
             assert_eq!(
                 refused.message,

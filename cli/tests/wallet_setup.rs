@@ -154,6 +154,8 @@ fn a_value_that_is_not_plain_gets_a_refusal_and_no_question() {
                 &["--amount", "20\u{1b}[2K", "--asset", "TEST"][..],
                 "--amount takes",
             ),
+            (&["--amount", ".", "--asset", "TEST"][..], "--amount takes"),
+            (&["--amount", "1.", "--asset", "TEST"][..], "--amount takes"),
             (
                 &["--amount", "20", "--asset", "TE\u{7}ST"][..],
                 "--asset takes",
