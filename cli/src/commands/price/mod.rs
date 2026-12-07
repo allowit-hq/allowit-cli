@@ -8,8 +8,8 @@ use crate::{
     error::{Error, Result},
     rails,
 };
-use allowit_sdk::input::asset::units_decimal;
-use serde_json::{Value, json};
+use allowit_sdk::portable::vendor::price::PriceObservation;
+use serde_json::json;
 
 pub(crate) const EXAMPLES: &str = "\
 Examples:
@@ -72,22 +72,19 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     }
     let plugin = allowit_sdk::plugins::for_network(rail.id)?;
     let seen = allowit_sdk::plugins::invoke_policy_function(plugin.id(), FUNCTION, &args, &facts)?;
+    // Every rail answers Core's common form; an answer in another form is the rail's error.
+    let observation = PriceObservation::from_value(&seen)?;
     if cx.out.json {
         cx.out.json_value(&seen);
     } else {
-        cx.out.table(&rows(&a.from, a.to.as_deref(), &seen));
+        cx.out.table(&rows(&a.from, a.to.as_deref(), &observation));
     }
     Ok(0)
 }
 
-/// Base units of a decimal text field, or zero.
-fn units(value: &Value) -> u128 {
-    value.as_str().and_then(|t| t.parse().ok()).unwrap_or(0)
-}
-
 /// When the observation was made, as UTC time: the close time of the ledger it read.
-fn when(seen: &Value) -> String {
-    let Some(secs) = seen["observedAt"].as_i64().filter(|s| *s >= 0) else {
+fn when(observed_at: u64) -> String {
+    let Ok(secs) = i64::try_from(observed_at) else {
         return "unknown".into();
     };
     // Days since 1970-01-01 to a civil date (H. Hinnant, `civil_from_days`).
@@ -109,85 +106,99 @@ fn when(seen: &Value) -> String {
     )
 }
 
-/// The text rows of an observation. Prices are scaled by 10^7.
-fn rows(from: &str, to: Option<&str>, seen: &Value) -> Vec<Vec<String>> {
+/// The text rows of an observation in Core's common form. A price is scaled by 10^7; every
+/// amount of a vault reads with the precision that the observation states.
+fn rows(from: &str, to: Option<&str>, seen: &PriceObservation) -> Vec<Vec<String>> {
     let row = |k: &str, v: String| vec![k.to_owned(), v];
-    let price = units_decimal(units(&seen["price"]), 7);
-    let source = seen["source"].as_str().unwrap_or_default();
-    let Some(vault) = seen.get("vault").filter(|v| v.is_object()) else {
+    let price = seen.price_text();
+    let seen_at = row(
+        "seen",
+        format!("{} ({})", when(seen.observed_at), seen.source),
+    );
+    let Some(vault) = &seen.vault else {
         let to = to.unwrap_or("?");
         let mut out = vec![
             row("price", format!("1 {from} = {price} {to}")),
-            row(
-                "depth",
-                format!(
-                    "{} base units of {from}",
-                    seen["depth"].as_str().unwrap_or("0")
-                ),
-            ),
+            row("depth", format!("{} base units of {from}", seen.depth)),
         ];
-        if seen["trades"].as_u64().unwrap_or(0) > 0 {
-            let average = units_decimal(units(&seen["tradeAverage"]), 7);
+        if seen.trades > 0 {
             out.push(row(
                 "trades",
                 format!(
-                    "{average} {to} on average over {} recent trades",
-                    seen["trades"]
+                    "{} {to} on average over {} recent trades",
+                    seen.trade_average_text(),
+                    seen.trades
                 ),
             ));
         }
-        out.push(row("seen", format!("{} ({source})", when(seen))));
+        out.push(seen_at);
         return out;
     };
-    let symbol = vault["assetCode"]
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| vault["asset"].as_str().unwrap_or("?").to_owned());
-    let decimals = u8::try_from(vault["shareDecimals"].as_u64().unwrap_or(7)).unwrap_or(7);
-    let shares = |field: &str| units_decimal(units(&vault[field]), decimals);
-    let asset = |field: &str| units_decimal(units(&vault[field]), 7);
+    let symbol = vault.asset_code.as_deref().unwrap_or(&vault.asset);
     let mut out = vec![
         row("vault", from.to_owned()),
         row("price", format!("1 share = {price} {symbol}")),
     ];
-    if vault["shares"].as_str() != Some(&10u128.pow(u32::from(decimals)).to_string()) {
+    if Some(vault.shares) != 10i128.checked_pow(u32::from(vault.share_decimals)) {
         out.push(row(
             "redeem",
-            format!("{} shares pay {} {symbol}", shares("shares"), asset("paid")),
+            format!(
+                "{} shares pay {} {symbol}",
+                vault.share_text(vault.shares),
+                vault.asset_text(vault.paid)
+            ),
         ));
     }
-    if !vault["held"].is_null() {
+    if let (Some(held), Some(worth)) = (vault.held, vault.held_value) {
         out.push(row(
             "position",
             format!(
                 "{} shares, worth {} {symbol}",
-                shares("held"),
-                asset("heldValue")
+                vault.share_text(held),
+                vault.asset_text(worth)
             ),
         ));
     }
-    out.push(row("seen", format!("{} ({source})", when(seen))));
+    if let Some(reserves) = vault.reserves {
+        out.push(row(
+            "reserves",
+            format!("{} {symbol}", vault.asset_text(reserves)),
+        ));
+    }
+    if !vault.executable {
+        out.push(row(
+            "redeemable",
+            "no: the vault cannot redeem these shares now".into(),
+        ));
+    }
+    out.push(seen_at);
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
+
+    fn text(from: &str, to: Option<&str>, seen: Value) -> Vec<String> {
+        rows(from, to, &PriceObservation::from_value(&seen).unwrap())
+            .into_iter()
+            .map(|r| r.join(" "))
+            .collect()
+    }
 
     #[test]
     fn a_vault_observation_reads_as_its_share_price_and_the_position() {
         let seen = json!({
             "price": "9400000", "depth": "10000000", "tradeAverage": "0", "trades": 0,
             "observedAt": 1_795_003_303u64, "source": "CVAULT preview_redeem at ledger 5795931",
-            "vault": {"asset": "CASSET", "assetCode": "COIN", "shareDecimals": 7,
-                "shares": "10000000", "paid": "9400000", "held": "1000000000", "heldValue": "940000000"}
+            "vault": {"asset": "CASSET", "assetCode": "COIN", "assetDecimals": 7,
+                "shareDecimals": 7, "shares": "10000000", "paid": "9400000",
+                "executable": true, "ledger": 5_795_931,
+                "held": "1000000000", "heldValue": "940000000"}
         });
-        let text: Vec<String> = rows("CVAULT", None, &seen)
-            .into_iter()
-            .map(|r| r.join(" "))
-            .collect();
         assert_eq!(
-            text,
+            text("CVAULT", None, seen),
             [
                 "vault CVAULT",
                 "price 1 share = 0.94 COIN",
@@ -197,35 +208,62 @@ mod tests {
         );
     }
 
+    /// The asset of a Solana test vault has six decimals: its amounts read with the precision
+    /// that the observation states, not with seven.
+    #[test]
+    fn a_vaults_amounts_read_with_the_precision_that_it_states() {
+        let seen = json!({
+            "price": "10000000", "depth": "0", "tradeAverage": "0", "trades": 0,
+            "observedAt": 0, "source": "state, program P",
+            "vault": {"asset": "MINT", "assetCode": "USDC", "assetDecimals": 6,
+                "shareDecimals": 6, "shares": "2500000", "paid": "2500000",
+                "executable": false, "ledger": 120, "code": "P", "reserves": "2000000",
+                "shareSupply": "2000000", "held": "2000000", "heldValue": "2000000"}
+        });
+        assert_eq!(
+            text("STATE", None, seen),
+            [
+                "vault STATE",
+                "price 1 share = 1 USDC",
+                "redeem 2.5 shares pay 2.5 USDC",
+                "position 2 shares, worth 2 USDC",
+                "reserves 2 USDC",
+                "redeemable no: the vault cannot redeem these shares now",
+                "seen 1970-01-01T00:00:00Z (state, program P)",
+            ]
+        );
+    }
+
     #[test]
     fn an_amount_of_shares_and_a_market_pair_read_as_what_they_pay() {
         let vault = json!({
-            "price": "9600000", "observedAt": 0, "source": "s",
-            "vault": {"asset": "CASSET", "assetCode": null, "shareDecimals": 7,
-                "shares": "50000000", "paid": "48000000", "held": null}
+            "price": "9600000", "depth": "50000000", "tradeAverage": "0", "trades": 0,
+            "observedAt": 0, "source": "s",
+            "vault": {"asset": "CASSET", "assetCode": null, "assetDecimals": 7,
+                "shareDecimals": 7, "shares": "50000000", "paid": "48000000",
+                "executable": true, "ledger": 1}
         });
-        let text: Vec<String> = rows("CVAULT", None, &vault)
-            .into_iter()
-            .map(|r| r.join(" "))
-            .collect();
-        assert_eq!(text[1], "price 1 share = 0.96 CASSET");
-        assert_eq!(text[2], "redeem 5 shares pay 4.8 CASSET");
+        let shown = text("CVAULT", None, vault);
+        assert_eq!(shown[1], "price 1 share = 0.96 CASSET");
+        assert_eq!(shown[2], "redeem 5 shares pay 4.8 CASSET");
         let market = json!({"price": "1234567", "depth": "50000000", "tradeAverage": "1200000",
             "trades": 3, "observedAt": 0, "source": "market.example ledger 1"});
-        let text: Vec<String> = rows("native", Some("USDC"), &market)
-            .into_iter()
-            .map(|r| r.join(" "))
-            .collect();
-        assert_eq!(text[0], "price 1 native = 0.1234567 USDC");
-        assert_eq!(text[2], "trades 0.12 USDC on average over 3 recent trades");
+        let shown = text("native", Some("USDC"), market);
+        assert_eq!(shown[0], "price 1 native = 0.1234567 USDC");
+        assert_eq!(shown[2], "trades 0.12 USDC on average over 3 recent trades");
         assert_eq!(
-            text[3],
+            shown[3],
             "seen 1970-01-01T00:00:00Z (market.example ledger 1)"
         );
-        assert_eq!(
-            when(&json!({"observedAt": 951_782_400})),
-            "2000-02-29T00:00:00Z"
-        );
-        assert_eq!(when(&json!({})), "unknown");
+        assert_eq!(when(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(when(u64::MAX), "unknown");
+    }
+
+    /// A rail's own form, such as one without the precision of the vault's asset, is refused.
+    #[test]
+    fn an_answer_in_another_form_is_refused() {
+        let own = json!({"price": "9600000", "observedAt": 0, "source": "s",
+            "vault": {"asset": "CASSET", "shareDecimals": 7, "shares": "1", "paid": "1"}});
+        assert!(PriceObservation::from_value(&own).is_err());
     }
 }
