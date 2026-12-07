@@ -73,12 +73,14 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     let plugin = allowit_sdk::plugins::for_network(rail.id)?;
     let seen = allowit_sdk::plugins::invoke_policy_function(plugin.id(), FUNCTION, &args, &facts)?;
     // Every rail answers Core's common form; an answer in another form is the rail's error.
-    let observation = PriceObservation::from_value(&seen)?;
+    // `--json` prints the answer as the rail gave it, also one in another form, and then fails.
+    let observation = PriceObservation::from_value(&seen);
     if cx.out.json {
         cx.out.json_value(&seen);
-    } else {
-        cx.out.table(&rows(&a.from, a.to.as_deref(), &observation));
+    } else if let Ok(observation) = &observation {
+        cx.out.table(&rows(&a.from, a.to.as_deref(), observation));
     }
+    observation?;
     Ok(0)
 }
 
