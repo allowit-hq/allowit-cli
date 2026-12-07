@@ -43,7 +43,7 @@ dependencies = [
 [[package]]
 name = "allowit-core"
 version = "0.22.0"
-source = "git+https://github.com/allowit-hq/allowit-core.git?rev=93933d94e58cdd7bc75db6d23d26da6ec4ac97df#93933d94e58cdd7bc75db6d23d26da6ec4ac97df"
+source = "git+https://github.com/allowit-hq/allowit-core.git?rev=b82996157fe5c7d6d029a8d50a5ae4de632558ca#b82996157fe5c7d6d029a8d50a5ae4de632558ca"
 dependencies = [
  "libc",
  "reqwest",
@@ -66,7 +66,7 @@ dependencies = [
 [[package]]
 name = "allowit-sdk"
 version = "0.5.0"
-source = "git+https://github.com/allowit-hq/allowit-sdk.git?rev=4bb700b61cb35c233373ece748abfba7606767f7#4bb700b61cb35c233373ece748abfba7606767f7"
+source = "git+https://github.com/allowit-hq/allowit-sdk.git?rev=588625d499c1091df25fc1aaad5b56fa27833033#588625d499c1091df25fc1aaad5b56fa27833033"
 dependencies = [
  "allowit-core",
  "allowit-solana",
@@ -87,10 +87,11 @@ dependencies = [
 [[package]]
 name = "allowit-solana"
 version = "0.1.0"
-source = "git+https://github.com/allowit-hq/allowit-contracts-solana.git?rev=452559e02b055a1aa9aeefa1f74e1d11081db8fd#452559e02b055a1aa9aeefa1f74e1d11081db8fd"
+source = "git+https://github.com/allowit-hq/allowit-contracts-solana.git?rev=7497c27a27bb41ac934e8e396c4c66049da03a4c#7497c27a27bb41ac934e8e396c4c66049da03a4c"
 dependencies = [
  "allowit-core",
  "base64 0.22.1",
+ "borsh",
  "bs58",
  "curve25519-dalek",
  "ed25519-dalek",
@@ -110,7 +111,7 @@ dependencies = [
 [[package]]
 name = "allowit-stellar"
 version = "0.4.0"
-source = "git+https://github.com/allowit-hq/allowit-contracts-stellar.git?rev=f2ebf2e28ce2d60d4db61e6fddd05988c84961f4#f2ebf2e28ce2d60d4db61e6fddd05988c84961f4"
+source = "git+https://github.com/allowit-hq/allowit-contracts-stellar.git?rev=e0664c39b986714da243bc5f84bd06e3642a805a#e0664c39b986714da243bc5f84bd06e3642a805a"
 dependencies = [
  "allowit-core",
  "base64 0.22.1",
@@ -247,26 +248,25 @@ dependencies = [
 
 [[package]]
 name = "borsh"
-version = "1.8.1"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "553c5d846a6ba5150c65e3b1b8ec073bcf1abc20f9b7220de384a4443ea4e20a"
+checksum = "d1da5ab77c1437701eeff7c88d968729e7766172279eab0676857b3d63af7a6f"
 dependencies = [
  "borsh-derive",
- "bytes",
  "cfg_aliases",
 ]
 
 [[package]]
 name = "borsh-derive"
-version = "1.8.1"
+version = "1.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12cdfe656708a01f89b451a7d36466e6fe6c414de0aa18fc54f864f6f9ca9f56"
+checksum = "bfcfdc083699101d5a7965e49925975f2f55060f94f9a05e7187be95d530ca59"
 dependencies = [
  "once_cell",
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1681,6 +1681,7 @@ version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ea8442b67a58dd54d5497bfc6cd3106b00f9fe6f6877d33c271c3ec4672eedc"
 dependencies = [
+ "borsh",
  "solana-define-syscall 5.4.0",
  "solana-pubkey",
 ]
