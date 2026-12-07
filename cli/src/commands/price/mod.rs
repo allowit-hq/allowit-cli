@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn a_vault_observation_reads_as_its_share_price_and_the_position() {
         let seen = json!({
-            "price": "9400000", "depth": "10000000", "tradeAverage": "0", "trades": 0,
+            "price": "9400000", "depth": "0", "tradeAverage": "0", "trades": 0,
             "observedAt": 1_795_003_303u64, "source": "CVAULT preview_redeem at ledger 5795931",
             "vault": {"asset": "CASSET", "assetCode": "COIN", "assetDecimals": 7,
                 "shareDecimals": 7, "shares": "10000000", "paid": "9400000",
@@ -243,7 +243,7 @@ mod tests {
             "observedAt": 0, "source": "s",
             "vault": {"asset": "CASSET", "assetCode": null, "assetDecimals": 7,
                 "shareDecimals": 7, "shares": "50000000", "paid": "48000000",
-                "executable": true, "ledger": 1}
+                "executable": true, "ledger": 1, "code": "CODE"}
         });
         let shown = text("CVAULT", None, vault);
         assert_eq!(shown[1], "price 1 share = 0.96 CASSET");
