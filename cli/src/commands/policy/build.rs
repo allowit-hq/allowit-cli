@@ -5,7 +5,7 @@
 //! The command reads the source that the server admitted with the build ticket and refuses a
 //! source other than the one that the owner signed: its hash comes from the build command that
 //! the app shows, or from the owner session. The rail of the policy builds the code. The owner's
-//! one creation signature then names the code by its hash.
+//! creation, one transaction or several under one confirmation, then names the code by its hash.
 use crate::{
     commands::policy_help::is_policy_id,
     ctx::Ctx,
