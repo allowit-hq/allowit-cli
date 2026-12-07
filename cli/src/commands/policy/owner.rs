@@ -195,25 +195,25 @@ pub(crate) fn check(cx: &mut Ctx, id: &str) -> Result<()> {
     }
     Ok(())
 }
-/// The question of a deployment. A Native deployment creates the agent's wallet account with one
-/// owner setup, which moves the amount on top of the network's reserve and a fee float: the owner
-/// confirms the network and all of it, as `wallet setup` asks.
+/// The question of a deployment whose rail states none. A Native deployment sets the agent's
+/// wallet up with one owner transaction and binds the policy to it: the owner confirms the
+/// network and the amount. What that transaction does on the ledger is the rail's to state.
 fn deploy_question(native: bool, network: &str, amount: Option<&str>) -> String {
     if !native {
         return "Deploy and fund this exact policy wallet using the owner account".into();
     }
-    let funding = match amount {
-        Some(amount) => {
-            format!("{amount} of the wallet's asset plus the network's reserve and a fee float")
-        }
-        None => "the network's reserve and a fee float".into(),
+    let with = match amount {
+        Some(amount) => format!(", with {amount} of the wallet's asset for the agent's payments,"),
+        None => String::new(),
     };
     format!(
-        "Create this agent's wallet account on {network} from the owner's account, fund it with {funding}, set its signers, and bind this exact policy to it"
+        "Set up this agent's wallet on {network} with one transaction that the owner signs{with} and bind this exact policy to it"
     )
 }
 pub(crate) fn deploy(a: Deploy, cx: &mut Ctx) -> Result<i32> {
     check(cx, &a.session.request_id)?;
+    // An error names the request ID too: `owner-status` and a safe retry take it.
+    cx.out.request_id = Some(a.session.request_id.clone());
     let local = owner::load(cx, &a.session.owner_key)?;
     let agent = cx.key(&a.agent_key)?;
     agent.check_rail(cx.rail()?.id)?;
@@ -254,11 +254,24 @@ pub(crate) fn deploy(a: Deploy, cx: &mut Ctx) -> Result<i32> {
         }
     };
     let context = local.context(&a.session.origin);
-    cx.confirm(&deploy_question(
-        native,
-        context.network,
-        a.amount.as_deref(),
-    ))?;
+    // The question of a Native deployment shows the amount as the owner typed it. As for
+    // `wallet setup`, a text that is no plain decimal is refused before the question, so the
+    // question holds a decimal and nothing that could change how it reads.
+    let shown = match (native, a.amount.as_deref()) {
+        (true, Some(amount)) => Some(crate::commands::wallet::setup::shown_amount(amount)?),
+        _ => a.amount.as_deref(),
+    };
+    // A Native deployment's rail states what it signs; a rail that states nothing leaves this
+    // command's question, which names no effect on the ledger.
+    let rail_question = native
+        .then(|| {
+            allowit_sdk::owner::question(
+                context.network,
+                allowit_sdk::owner::Question::NativeDeploy { amount: shown },
+            )
+        })
+        .flatten();
+    cx.confirm(&rail_question.unwrap_or_else(|| deploy_question(native, context.network, shown)))?;
     let network = cx.rail()?.id;
     let out = shared::deploy(
         &context,
@@ -278,12 +291,23 @@ pub(crate) fn deploy(a: Deploy, cx: &mut Ctx) -> Result<i32> {
 }
 pub(crate) fn fund(a: Fund, cx: &mut Ctx) -> Result<i32> {
     check(cx, &a.session.request_id)?;
+    cx.out.request_id = Some(a.session.request_id.clone());
     let local = owner::load(cx, &a.session.owner_key)?;
     let document = read_input(&a.policy_file)?;
-    cx.confirm("Transfer this amount from the owner to the selected wallet")?;
+    let context = local.context(&a.session.origin);
+    // The rail states what its refill signs, such as a transfer or an allowance approval that
+    // moves no tokens; a rail that states nothing leaves this command's question.
+    let asked = allowit_sdk::owner::question(
+        context.network,
+        allowit_sdk::owner::Question::Fund { amount: &a.amount },
+    )
+    .unwrap_or_else(|| {
+        "Refill the selected wallet by this amount with one transaction that the owner signs".into()
+    });
+    cx.confirm(&asked)?;
     let network = cx.rail()?.id;
     let out = shared::fund(
-        &local.context(&a.session.origin),
+        &context,
         &document,
         &a.session.request_id,
         &a.amount,
@@ -330,21 +354,33 @@ pub(crate) struct Status {
 }
 pub(crate) fn status(a: Status, cx: &mut Ctx) -> Result<i32> {
     let out = owner::status(cx, &a.request_id)?;
-    let code = if out["transactions"]
-        .as_array()
-        .is_some_and(|v| !v.is_empty() && v.iter().all(|t| t["status"] == "confirmed"))
-    {
-        0
-    } else {
-        5
-    };
+    let code = status_exit(&out).code();
     let network = cx.rail()?.id;
     crate::receipt::show_owner(&mut cx.out, network, out);
     Ok(code)
 }
+/// The exit of an owner status: 0 when every transaction is confirmed; 4, as the owner step
+/// itself exits, when one failed on the ledger (the step is over: a new request ID starts again);
+/// otherwise 5, ask again with the same request ID.
+fn status_exit(document: &serde_json::Value) -> crate::exit::Exit {
+    use crate::exit::Exit;
+    let statuses: Vec<_> = document["transactions"]
+        .as_array()
+        .map(|items| items.iter().map(|t| &t["status"]).collect())
+        .unwrap_or_default();
+    if statuses.iter().any(|status| *status == "failed") {
+        Exit::Rejected
+    } else if !statuses.is_empty() && statuses.iter().all(|status| *status == "confirmed") {
+        Exit::Ok
+    } else {
+        Exit::Uncertain
+    }
+}
 #[cfg(test)]
 mod tests {
-    use super::{deploy_question, shared::WalletStepAction, step_question};
+    use super::{deploy_question, shared::WalletStepAction, status_exit, step_question};
+    use crate::exit::Exit;
+    use serde_json::json;
 
     /// TASK-1157: the owner confirms what each step does to the wallet, with the amount of a
     /// stated return.
@@ -378,18 +414,41 @@ mod tests {
         }
     }
 
-    /// The owner of a Native deployment confirms the network, the amount and the reserve with the
-    /// fee float that its setup moves; a contract wallet's question does not change.
+    /// A confirmed step exits 0, a failed one 4 like the step itself, anything else 5.
     #[test]
-    fn a_native_deployment_names_what_its_setup_moves() {
+    fn an_owner_status_exits_by_its_transactions() {
+        let of = |statuses: &[&str]| {
+            status_exit(&json!({"transactions": statuses
+                .iter()
+                .map(|s| json!({"status": s}))
+                .collect::<Vec<_>>()}))
+        };
+        assert_eq!(of(&["confirmed"]), Exit::Ok);
+        assert_eq!(of(&["confirmed", "confirmed"]), Exit::Ok);
+        assert_eq!(of(&["failed"]), Exit::Rejected);
+        assert_eq!(of(&["confirmed", "failed"]), Exit::Rejected);
+        assert_eq!(of(&["submitted"]), Exit::Uncertain);
+        assert_eq!(of(&["submissionUnknown"]), Exit::Uncertain);
+        assert_eq!(of(&[]), Exit::Uncertain);
+        assert_eq!(status_exit(&json!({})), Exit::Uncertain);
+    }
+
+    /// Without a rail's question the owner of a Native deployment confirms the network and the
+    /// amount, and this command states no rail's effect; a contract wallet's question does not
+    /// change.
+    #[test]
+    fn a_native_deployment_names_the_network_and_the_amount_and_no_rails_effect() {
         assert_eq!(
             deploy_question(true, "net:test", Some("20")),
-            "Create this agent's wallet account on net:test from the owner's account, fund it with 20 of the wallet's asset plus the network's reserve and a fee float, set its signers, and bind this exact policy to it"
+            "Set up this agent's wallet on net:test with one transaction that the owner signs, with 20 of the wallet's asset for the agent's payments, and bind this exact policy to it"
         );
         assert_eq!(
             deploy_question(true, "net:test", None),
-            "Create this agent's wallet account on net:test from the owner's account, fund it with the network's reserve and a fee float, set its signers, and bind this exact policy to it"
+            "Set up this agent's wallet on net:test with one transaction that the owner signs and bind this exact policy to it"
         );
+        for word in ["reserve", "fee float", "fund it", "account"] {
+            assert!(!deploy_question(true, "net:test", Some("20")).contains(word));
+        }
         assert_eq!(
             deploy_question(false, "net:test", Some("20")),
             "Deploy and fund this exact policy wallet using the owner account"

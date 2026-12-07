@@ -46,7 +46,9 @@ fn setup(rail: &Rail<'_>, name: &str, extra: &[&str]) -> (std::process::Output, 
 
 /// Without `--yes` and without a terminal, the setup names its network, the asset that the owner
 /// named and its amount, and asks for `--yes` before it reaches the server: nothing signs the
-/// owner in before the answer. The question states no effect on the ledger, which is the rail's.
+/// owner in before the answer. A rail that states what its setup signs gives the question, and
+/// the asset that the owner named follows it. The command's own question, for a rail that states
+/// nothing, names no effect on the ledger.
 #[test]
 #[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn a_setup_without_yes_names_its_network_amount_and_asset_and_reaches_no_server() {
@@ -74,11 +76,39 @@ fn a_setup_without_yes_names_its_network_amount_and_asset_and_reaches_no_server(
         ] {
             let (output, mock) = setup(rail, "setup-confirm", extra);
             assert_eq!(code(&output), Some(2), "{}", stderr(&output));
-            for text in ["pass --yes", &format!("on {} for", rail.network), terms] {
-                assert!(stderr(&output).contains(text), "{}", stderr(&output));
-            }
-            for word in ["fund it", "reserve", "allowance"] {
-                assert!(!stderr(&output).contains(word), "{}", stderr(&output));
+            assert!(
+                stderr(&output).contains("pass --yes"),
+                "{}",
+                stderr(&output)
+            );
+            // The rail's own question, where it states one, with the confirmed asset after it;
+            // otherwise the command's, which names no effect on the ledger.
+            let amount = extra.contains(&"--amount").then_some("20");
+            match allowit_sdk::owner::question(
+                rail.network,
+                allowit_sdk::owner::Question::Setup { amount },
+            ) {
+                Some(asked) => {
+                    let asset = terms
+                        .strip_prefix("for ")
+                        .and_then(|rest| rest.split(" with one transaction").next())
+                        .unwrap();
+                    assert!(
+                        stderr(&output).contains(&format!(
+                            "{asked}. The wallet's asset is {asset}: pass --yes"
+                        )),
+                        "{}",
+                        stderr(&output)
+                    );
+                }
+                None => {
+                    for text in [&format!("on {} for", rail.network), terms] {
+                        assert!(stderr(&output).contains(text), "{}", stderr(&output));
+                    }
+                    for word in ["fund it", "reserve", "allowance"] {
+                        assert!(!stderr(&output).contains(word), "{}", stderr(&output));
+                    }
+                }
             }
             mock.assert_untouched();
         }
@@ -124,6 +154,8 @@ fn a_value_that_is_not_plain_gets_a_refusal_and_no_question() {
                 &["--amount", "20\u{1b}[2K", "--asset", "TEST"][..],
                 "--amount takes",
             ),
+            (&["--amount", ".", "--asset", "TEST"][..], "--amount takes"),
+            (&["--amount", "1.", "--asset", "TEST"][..], "--amount takes"),
             (
                 &["--amount", "20", "--asset", "TE\u{7}ST"][..],
                 "--asset takes",
