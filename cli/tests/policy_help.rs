@@ -632,6 +632,22 @@ fn the_help_shows_the_credits_that_each_request_costs_the_owner() {
             value["credits"],
             json!({"evaluation": "1.5", "tariff": "2026-11-14", "paidBy": "owner", "ownerCanPay": true})
         );
+        // The price list of a server with network fee rates names each rate's version too.
+        let mut priced = body.clone();
+        priced["credits"]["tariff"] = json!("2026-11-18.1.2026-11-24.2026-11-17");
+        let (output, _) = served(
+            &mut sandbox,
+            &[ID, "help"],
+            vec![(200, public.clone()), (200, priced)],
+        );
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        assert!(
+            stdout(&output).contains(
+                "1.5 per request, charged to the owner (price list 2026-11-18.1.2026-11-24.2026-11-17)\n"
+            ),
+            "{}",
+            stdout(&output)
+        );
         // An owner without credits: the agent learns what the refusal will be and whom to tell.
         body["credits"]["ownerCanPay"] = json!(false);
         let (output, _) = served(

@@ -122,6 +122,10 @@ fn amount(text: &str) -> Option<String> {
     (text.len() <= 24 && digits(whole) && digits(fraction)).then(|| text.to_owned())
 }
 
+/// The longest price list name: the server's `credits.version` and, for each vendor with
+/// network fee rates, `.` and the version of its rates.
+const TARIFF: usize = 128;
+
 /// A server name as a plain word: letters, digits, `_`, `-` and `.`.
 fn word(text: &str, limit: usize) -> Option<String> {
     (!text.is_empty()
@@ -157,7 +161,7 @@ impl Charge {
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
             charged: amount(value["charged"].as_str()?)?,
-            tariff: word(value["tariff"].as_str()?, 32)?,
+            tariff: word(value["tariff"].as_str()?, TARIFF)?,
             lines,
         })
     }
@@ -390,6 +394,31 @@ mod tests {
             json!(null),
         ] {
             assert!(Charge::of(&bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_price_list_named_by_its_version_and_each_fee_rate_reads() {
+        // The price list of the server is `<credits.version>` and `.<version>` of each vendor's
+        // fee rates, as a server with network fee rates sends it.
+        let tariff = "2026-11-18.1.2026-11-24.2026-11-17";
+        let charge = Charge::of(&json!({"charged": "1.0", "tariff": tariff, "lines": []})).unwrap();
+        assert_eq!(charge.tariff, tariff);
+        assert_eq!(
+            charge.text(),
+            format!("1.0, charged to the policy owner, price list {tariff}")
+        );
+        let longest = "a".repeat(TARIFF);
+        assert!(Charge::of(&json!({"charged": "1.0", "tariff": longest, "lines": []})).is_some());
+        for bad in [
+            "a".repeat(TARIFF + 1),
+            "2026-11-18.1.2026-11-24/2026-11-17".to_owned(),
+            "2026-11-18.1 2026-11-24".to_owned(),
+        ] {
+            assert!(
+                Charge::of(&json!({"charged": "1.0", "tariff": bad, "lines": []})).is_none(),
+                "{bad}"
+            );
         }
     }
 
