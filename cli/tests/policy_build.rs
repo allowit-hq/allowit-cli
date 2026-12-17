@@ -157,9 +157,14 @@ fn source_that_the_owner_did_not_sign_stops_the_build_before_it_compiles() {
     });
 }
 
+/// A build that needs a tool which is not installed is a typed refusal that says what to
+/// install, and no code reaches the server. A rail may build a source without any tool, as the
+/// rules of a program that its network already holds: it then hands that code to the server as
+/// any build does. At least one rail compiles the template's source.
 #[test]
 #[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn a_missing_build_tool_is_a_typed_refusal_that_says_what_to_install() {
+    let mut refused = 0;
     each_rail(Feature::CustomBuild, |rail| {
         let source = source();
         let mut sandbox = Sandbox::new("build-toolchain");
@@ -182,13 +187,21 @@ fn a_missing_build_tool_is_a_typed_refusal_that_says_what_to_install() {
             ],
             vec![(200, admission(rail, &source)), (200, json!({}))],
         );
-        assert_eq!(code(&output), Some(2), "{}", stderr(&output));
         let error = error(&output);
-        assert_eq!(
-            error["error"]["api_code"],
-            custom_build::code::TOOLCHAIN_MISSING,
-            "{error}"
-        );
+        if error["error"]["api_code"] != custom_build::code::TOOLCHAIN_MISSING {
+            // The rail built the code with no tool: the command handed it to the server, whose
+            // empty reply names no hash.
+            assert_eq!(code(&output), Some(5), "{}: {error}", rail.network);
+            assert_eq!(requests.len(), 2, "{}: {requests:?}", rail.network);
+            assert!(
+                requests[1].starts_with(&format!("POST {}", custom_build::CODE_PATH)),
+                "{}: {requests:?}",
+                rail.network
+            );
+            return;
+        }
+        refused += 1;
+        assert_eq!(code(&output), Some(2), "{}", stderr(&output));
         // The catalogue's title, then the CLI's own text, which says what to install, as the cause.
         assert!(
             error["error"]["cause"]
@@ -200,6 +213,7 @@ fn a_missing_build_tool_is_a_typed_refusal_that_says_what_to_install() {
         // The source was read; no code was handed over.
         assert_eq!(requests.len(), 1);
     });
+    assert!(refused > 0, "no rail needs a tool to build the template");
 }
 
 #[test]
