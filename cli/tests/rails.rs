@@ -458,6 +458,63 @@ fn rail_conflict_and_secret_material_in_a_public_profile_fail_before_transport()
     });
 }
 
+/// `wallet show` reads what the wallet holds through the rail's `balance` function at the RPC
+/// endpoint that the owner selected, for every rail that registers the function. A node that
+/// refuses every call leaves the wallet shown, with a warning and no balance; a rail without
+/// the function reads nothing.
+#[test]
+fn wallet_show_reads_the_balance_at_the_selected_rpc_endpoint() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    every_rail(|rail| {
+        let net = rail.network;
+        let (sandbox, profile) = profile_sandbox(rail);
+        let reads = allowit_sdk::plugins::policy_function(rail.plugin.id(), "balance").is_some();
+        let node = Mock::new();
+        let url = node.url.clone();
+        node.listener.set_nonblocking(true).unwrap();
+        let (done, calls) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let serving = {
+            let (done, calls) = (done.clone(), calls.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    match node.listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream.set_nonblocking(false).unwrap();
+                            let (_, request) = common::read_request(&mut stream);
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            let error = json!({"code": -32000, "message": "unavailable"});
+                            let id = request.get("id").cloned().unwrap_or(Value::Null);
+                            let answer = json!({"jsonrpc": "2.0", "id": id, "error": error});
+                            common::reply(&mut stream, 200, &answer);
+                        }
+                        Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+                    }
+                }
+            })
+        };
+        let output = sandbox.run(&["--json", "--rpc-url", &url, "--rail", net, "wallet", "show"]);
+        done.store(true, Ordering::SeqCst);
+        serving.join().unwrap();
+        assert_eq!(code(&output), Some(0), "{net}: {}", stderr(&output));
+        let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(shown["wallet"], common::describe(rail, &profile).wallet);
+        assert!(shown.get("balance").is_none(), "{net}: {shown}");
+        let warned = stderr(&output).contains("the balance was not read");
+        assert_eq!(warned, reads, "{net}: {}", stderr(&output));
+        assert_eq!(
+            calls.load(Ordering::SeqCst) > 0,
+            reads,
+            "{net}: the balance read goes to the selected endpoint"
+        );
+    });
+}
+
 #[test]
 fn wallet_selection_keeps_its_checksum_and_exact_profile_binding() {
     every_rail(|rail| {
