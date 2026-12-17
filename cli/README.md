@@ -176,11 +176,19 @@ Reading help or the guide does not create settings or inspect private keys.
 ### Units
 
 `rail show` names each asset of the rail with its decimals: the text form prints `tokens` as `CODE (DECIMALS)`, for
-example `USDC (6)`, and JSON prints `decimals` for each token. An amount that a command takes as a decimal
-(`--amount`, `--fee-asset-amount`, a param value of `policy update` or `params set`) is in the unit of its asset; its
-base units are that amount times ten to the power of the asset's decimals. `--fee-limit` and the other fee flags take
-the network's base units: the smallest unit of the asset that `rail show` marks `native`, in which the network charges
-its fees.
+example `USDC (6)`, and JSON prints `decimals` for each token. An amount that an owner command takes as a decimal
+(`--amount` of `wallet setup`, `policy deploy`, `policy fund` and `policy withdraw`, `--fee-asset-amount`, a param
+value of `policy update` or `params set`) is in the unit of its asset; its base units are that amount times ten to
+the power of the asset's decimals. `--fee-limit` and the other fee flags take the network's base units: the smallest
+unit of the asset that `rail show` marks `native`, in which the network charges its fees.
+
+Two commands read `--amount` otherwise:
+
+- `exec --amount` takes `CODE:DECIMAL` (or `CODE:ISSUER:DECIMAL`, `CONTRACT:DECIMAL`) in the unit of the named
+  asset, such as `USDC:5` for five USDC. A bare `INTEGER` is base units of the installed asset: `--amount 5` of a
+  6-decimal asset is 0.000005 of it. A redeem's `--amount` and a deposit's `--token-out` are `INTEGER` vault shares
+  only.
+- `price --amount` takes `INTEGER` base units of what it sells.
 
 ## Local keys and selections
 
@@ -531,10 +539,14 @@ commands follows the kind of wallet.
 
 - A Native wallet that is an account of the agent: `policy deploy` without an executable creates and funds it, then
   `policy activate` and `policy export`, as in the steps above.
-- A Native wallet that is an allowance on the owner's own token account: `wallet setup --asset ASSET --amount AMOUNT`
-  approves the allowance for the agent and the server and moves no tokens. Then `policy generate --kind native
-  --installation ID` drafts the policy for that installation, `policy activate` binds it and `policy export` saves the
-  profile. `policy fund` raises the allowance later.
+- A Native wallet that is an allowance on a token account of the owner: `wallet setup --asset ASSET --amount AMOUNT`
+  opens that token account where it does not exist yet and approves the allowance for the agent and the server. It
+  moves no tokens, and no command of this CLI moves them: the owner deposits the asset into the wallet by a transfer
+  of it to the address that the setup's output names as `wallet` (its `funding` says so). A wallet that holds none
+  of its asset has nothing to spend: `wallet show` prints a balance of 0 and every `exec` fails. Then `policy
+  generate --kind native --installation ID` drafts the policy for that installation, `policy activate` binds it and
+  `policy export` saves the profile. `policy fund` raises the allowance later and moves no tokens either: more of
+  the asset reaches the wallet only by another transfer to that address.
 - A contract wallet (Simple, Standard or Custom): `policy deploy --executable FILE` creates and funds it with one owner
   signature. On a rail whose wallets of one kind run in one program that its network already holds, `FILE` is that
   program's file as the network's wallet template names it: the rail compares its SHA-256 with the template and
@@ -678,8 +690,11 @@ allowit --rpc-url URL policy withdraw wallet.json --owner-key owner --request-id
 installed asset; from a contract wallet that repays its own fees it also returns, as a second transaction, the
 network's native asset that the wallet holds for them. The wallet stays, and a Native wallet account keeps its reserve. `policy close` closes a Native
 wallet account: what it holds returns to the owner, and the account leaves the network. A contract wallet closes only where its rail closes it: what it holds returns to
-the owner first; a rail that keeps its contract wallets refuses the step before anything is signed. A step whose result the ledger already shows signs and sends nothing,
-and its output lists no transaction. `--fee-limit` bounds the fee of each transaction, in the rail's base units.
+the owner first; a rail that keeps its contract wallets refuses the step before anything is signed. A step whose result the ledger
+already shows, under a new request ID, is the rail's: one rail signs and sends nothing and lists no transaction,
+another refuses the step before anything is signed and exits non-zero with its reason, such as a wallet that is
+paused already, running already, closed already or holds nothing to return. A script that pauses and then
+withdraws reads such a refusal of the pause and still runs the withdraw. `--fee-limit` bounds the fee of each transaction, in the rail's base units.
 Run an interrupted step again with the same `--request-id` and arguments. When the owner key already signed a
 transaction, the CLI sends that saved transaction again and asks nothing: this includes a transaction that the
 endpoint rejected. The CLI builds another transaction, and asks the owner again, only when none was signed, or

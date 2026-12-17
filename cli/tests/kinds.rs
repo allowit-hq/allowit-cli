@@ -870,3 +870,56 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
         assert!(stderr(&origin).contains("--origin"), "{}", stderr(&origin));
     });
 }
+
+/// The README section of one heading, up to the next heading of any level.
+fn readme_section(heading: &str) -> &'static str {
+    include_str!("../README.md")
+        .split(&format!("{heading}\n"))
+        .nth(1)
+        .and_then(|rest| rest.split("\n#").next())
+        .unwrap_or_else(|| panic!("cli/README.md has {heading:?}"))
+}
+
+/// An allowance wallet holds only what the owner transfers to it: the setup and `policy fund`
+/// move no tokens, so the order of commands names that deposit and its address.
+#[test]
+fn the_readme_allowance_wallet_names_the_deposit_of_its_asset() {
+    let section = readme_section("### Wallet kinds and the order of owner commands");
+    let bullet = section
+        .split("\n- ")
+        .find(|item| item.starts_with("A Native wallet that is an allowance"))
+        .expect("the section has the allowance wallet")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for words in [
+        "moves no tokens",
+        "the owner deposits the asset into the wallet by a transfer",
+        "the setup's output names as `wallet`",
+        "`policy fund` raises the allowance later and moves no tokens either",
+    ] {
+        assert!(bullet.contains(words), "{words:?} is missing from {bullet}");
+    }
+}
+
+/// A step whose result the ledger already shows is the rail's: the README does not promise that
+/// every rail answers it with no transaction, and it names the refusal that a script reads.
+#[test]
+fn the_readme_owner_steps_name_both_answers_to_an_applied_step() {
+    let text = include_str!("../README.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        !text.contains("A step whose result the ledger already shows signs and sends nothing"),
+        "the README promises an empty step on every rail"
+    );
+    for words in [
+        "A step whose result the ledger already shows, under a new request ID, is the rail's",
+        "one rail signs and sends nothing and lists no transaction",
+        "another refuses the step before anything is signed and exits non-zero with its reason",
+        "A script that pauses and then withdraws reads such a refusal of the pause and still runs the withdraw",
+    ] {
+        assert!(text.contains(words), "{words:?} is missing");
+    }
+}

@@ -635,3 +635,28 @@ fn verbose_details_are_data_lines() {
         common::assert_data(&text, "rail show -v");
     });
 }
+
+/// The Units section of the README names every reading of `--amount`: an owner command's decimal
+/// in the unit of its asset, and the `INTEGER` base units that `exec` and `price` read.
+#[test]
+fn the_readme_units_name_the_integer_base_units_of_exec_and_price() {
+    let readme = include_str!("../README.md");
+    let units = readme
+        .split("### Units\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("cli/README.md has a Units section");
+    let exec_item = units
+        .split("\n- ")
+        .find(|item| item.starts_with("`exec --amount`"))
+        .expect("the Units section names exec --amount");
+    assert!(exec_item.contains("`CODE:DECIMAL`"), "{exec_item}");
+    assert!(
+        exec_item.contains("A bare `INTEGER` is base units of the installed asset"),
+        "{exec_item}"
+    );
+    assert!(
+        units.contains("- `price --amount` takes `INTEGER` base units"),
+        "{units}"
+    );
+}
