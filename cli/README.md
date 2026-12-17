@@ -546,7 +546,10 @@ commands follows the kind of wallet.
   of its asset has nothing to spend: `wallet show` prints a balance of 0 and every `exec` fails. Then `policy
   generate --kind native --installation ID` drafts the policy for that installation, `policy activate` binds it and
   `policy export` saves the profile. `policy fund` raises the allowance later and moves no tokens either: more of
-  the asset reaches the wallet only by another transfer to that address.
+  the asset reaches the wallet only by another transfer to that address. `wallet setup` and `policy fund` answer
+  once the ledger has finalized their transaction, which the rail waits for up to its own bound (about a minute).
+  A transaction that is still not final then exits 5 and names its hash: run the command again with the same
+  request ID, and nothing is signed again while that transaction can still settle.
 - A contract wallet (Simple, Standard or Custom): `policy deploy --executable FILE` creates and funds it with one owner
   signature. On a rail whose wallets of one kind run in one program that its network already holds, `FILE` is that
   program's file as the network's wallet template names it: the rail compares its SHA-256 with the template and
