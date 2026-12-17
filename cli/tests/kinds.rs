@@ -774,10 +774,12 @@ fn a_native_draft_deploys_without_an_executable_and_a_contract_draft_needs_one()
 /// TASK-1157: `policy pause`, `resume`, `withdraw` and `close` are owner steps that need no
 /// Allowit server. A run that cannot ask the owner, with no `--yes` and no terminal, ends
 /// before any key or network access and names what the command does. With `--yes`, a policy
-/// file that is no installation is refused by the rail before it states any transaction, or
-/// the rail has no such step: no command signs in to the server, whose address answers nothing
-/// here, and none asks for a sign-in origin. The rail's own statement of each transaction,
-/// which the owner confirms before the key signs, is the subject of the rail's tests.
+/// file that is no installation is refused by the rail itself before it states any transaction:
+/// every registered rail builds these steps, so none answers with Core's refusal of a rail
+/// without them. No command signs in to the server, whose address answers nothing here, none
+/// reads the owner's RPC endpoint for a document that is no installation, and none asks for a
+/// sign-in origin. The rail's own statement of each transaction, which the owner confirms
+/// before the key signs, is the subject of the rail's tests.
 #[test]
 fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
     every_rail(|rail| {
@@ -789,10 +791,12 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
         sandbox.ok(&["rail", "trust", "http://127.0.0.1:9", &server]);
         sandbox.ok(&["keys", "generate", "owner"]);
         let document = sandbox.private_file("wallet.json", "{}");
+        // The owner's RPC endpoint: a refusal of the document comes before any read of it.
+        let rpc = Mock::new();
         let step = |verb: &str, extra: &[&str]| {
             let mut args = vec![
                 "--rpc-url",
-                "http://127.0.0.1:9",
+                rpc.url.as_str(),
                 "policy",
                 verb,
                 document.to_str().unwrap(),
@@ -843,7 +847,7 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
             let mut confirmed = extra.to_vec();
             confirmed.push("--yes");
             let refused = step(verb, &confirmed);
-            // The rail's refusal of the document (2), or of a step that it does not have (3).
+            // The rail's refusal of the document: an input (2) or a configuration (3) error.
             assert!(
                 matches!(code(&refused), Some(2 | 3)),
                 "{verb}: {}",
@@ -852,6 +856,13 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
             let text = stderr(&refused);
             assert!(!text.contains("pass --yes to confirm"), "{verb}: {text}");
             assert!(!text.contains("127.0.0.1:9"), "{verb}: {text}");
+            // Core's answer for a rail that has no owner step without its server.
+            assert!(
+                !text.contains("takes no owner step without its server"),
+                "{}: {verb}: {text}",
+                rail.network
+            );
+            rpc.assert_untouched();
         }
         // The steps take no sign-in origin: no server session exists for them.
         let origin = step("pause", &["--origin", "http://localhost:5173"]);
