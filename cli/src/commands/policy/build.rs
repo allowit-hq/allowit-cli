@@ -147,7 +147,9 @@ pub(crate) fn run(a: Args, cx: &mut Ctx) -> Result<i32> {
     }
     cx.out.progress("Handing the wallet code to the server");
     custom_build::submit(&server, &a.policy_id, &ticket, &built)?;
-    let next = "deploy the wallet: the server uploads this code, and the owner signs its creation";
+    // The rail decides whether the server uploads the code: a rail that runs this policy in a
+    // program that its network already holds uploads nothing. The creation names the code hash.
+    let next = "deploy the wallet: the owner signs its creation, which names this code hash";
     if cx.out.json {
         cx.out.json_value(&json!({
             "policyId": admission.policy_id,

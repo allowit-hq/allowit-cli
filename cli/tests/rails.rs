@@ -57,6 +57,23 @@ fn rail_ls_and_show_list_exactly_the_registered_rails() {
             "{}: rail show reports the plugin's operations",
             rail.network
         );
+        // The text form names each asset with its decimals, as JSON does with `decimals`.
+        let text = sandbox.ok(&["rail", "show", rail.network]);
+        let row = text
+            .lines()
+            .find_map(|line| line.strip_prefix("tokens "))
+            .unwrap_or_else(|| panic!("no tokens row in\n{text}"))
+            .trim()
+            .to_owned();
+        let tokens = rail.plugin.tokens(rail.network);
+        let named: Vec<String> = tokens
+            .iter()
+            .map(|t| format!("{} ({})", t.code, t.decimals))
+            .collect();
+        assert_eq!(row, named.join(", "), "{}", rail.network);
+        for (token, shown) in tokens.iter().zip(&shown["tokens"].as_array().unwrap()[..]) {
+            assert_eq!(shown["decimals"], token.decimals, "{}", rail.network);
+        }
     });
 }
 
