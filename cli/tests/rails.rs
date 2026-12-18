@@ -774,8 +774,15 @@ fn retained_request(rail: &Rail<'_>, id: &str) -> (Sandbox, Mock) {
     let sent = allowit_sdk::execution::execute(installed, signer, &root, None, &request);
     done.store(true, std::sync::atomic::Ordering::SeqCst);
     serving.join().unwrap();
+    let refused = sent
+        .as_ref()
+        .err()
+        .map(|error| format!("{:?}: {}", error.code, error.message));
     assert!(sent.is_err(), "the server did not answer");
-    assert!(calls.load(std::sync::atomic::Ordering::SeqCst) > 0);
+    assert!(
+        calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "{net}: the send reached the server: {refused:?}"
+    );
     let retained = allowit_sdk::execution::retained(&root, net, None, id).unwrap();
     assert!(retained.is_some(), "the rail retains the request");
     (sandbox, server)
