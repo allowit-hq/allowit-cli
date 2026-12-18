@@ -596,7 +596,8 @@ The selected capability validates addresses, fee units, executable format and na
 Use each command’s `--help` for its required files and flags.
 `policy owner-status ID` reads original owner receipts without the owner key or a new signature.
 `policy deploy`, `policy fund` and `policy owner-status` print each owner transaction: its `action`, `transactionHash`, `ledger`, `status` and the rail's `explorer` link.
-With `--json`, `policy deploy` and `policy fund` keep the document that the next owner command reads and list these facts under `receipts`.
+With `--json`, `policy deploy` and `policy fund` list these facts under `receipts`, and `policy deploy` keeps the document that the next owner command reads.
+A funding outcome reports the refill and may not hold the policy: later owner commands read the document of the deployment or of the last update.
 
 Public profile versions are immutable. A new export does not replace a profile retained for historical status.
 If several profiles match, use `wallet use ADDRESS --profile VERSION` to select one explicitly.
@@ -607,8 +608,9 @@ Imports never infer approved source from an address. Native imports validate por
 A treasury owner delegates payments under a policy, changes its limits when obligations change and checks the
 wallet on the ledger at each step. This section is the reference walkthrough. Each command works on every rail that
 supports it; a rail without a step exits 3. `DRAFT` is the document that `policy generate` prints with `--json`.
-`WALLET` is the document that `policy deploy`, `policy fund` or `policy update` prints with `--json`: each of them
-selects the installed wallet for the next owner command.
+`WALLET` is the document that `policy deploy` or `policy update` prints with `--json`: each of them selects the
+installed wallet for the next owner command. `policy fund` changes no value of the wallet, so its output is not a
+`WALLET`: keep the document of the deployment or of the last update.
 
 ```sh
 # 1. Generate the treasury policy. Review its params in asset units and its two placements.

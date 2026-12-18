@@ -27,7 +27,7 @@ pub(crate) enum Command {
 }
 #[derive(clap::Args, Debug)]
 pub(crate) struct Show {
-    /// Draft, or the outcome of a deployment, funding or update
+    /// Draft, or the outcome of a deployment or update
     pub policy_file: PathBuf,
 }
 #[derive(clap::Args, Debug)]
@@ -62,7 +62,7 @@ pub(crate) struct Revise {
 /// Change values of an active wallet with one owner signature; usage and nonce stay
 #[derive(clap::Args, Debug)]
 pub(crate) struct Update {
-    /// Outcome of the deployment, funding or last update of the wallet
+    /// Outcome of the deployment or last update of the wallet
     pub policy_file: PathBuf,
     /// Param key and its new value in human units; repeat the pair for more params
     #[arg(value_names = ["KEY", "VALUE"], num_args = 2.., required = true)]
@@ -79,7 +79,7 @@ pub(crate) struct Update {
 /// Compare a wallet document with the ledger and read the wallet state back
 #[derive(clap::Args, Debug)]
 pub(crate) struct Verify {
-    /// Outcome of the deployment, funding or last update of the wallet
+    /// Outcome of the deployment or last update of the wallet
     pub policy_file: PathBuf,
     /// Named local owner key; verification signs nothing
     #[arg(long)]
@@ -88,7 +88,7 @@ pub(crate) struct Verify {
 /// Print what the server evaluates and what the wallet enforces for a policy
 #[derive(clap::Args, Debug)]
 pub(crate) struct ExportPair {
-    /// Draft, or the outcome of a deployment, funding or update
+    /// Draft, or the outcome of a deployment or update
     pub policy_file: PathBuf,
 }
 
