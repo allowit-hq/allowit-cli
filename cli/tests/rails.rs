@@ -700,7 +700,11 @@ fn unavailable(
 /// A sandbox whose installed profile has an agent key on this device and the pinned key of its
 /// server, the mock, and a request `id` that the rail's journal retains: the agent sent it to the
 /// server, which did not answer. Returns the sandbox and the server.
-fn retained_request(rail: &Rail<'_>, id: &str) -> (Sandbox, Mock) {
+///
+/// `None` for a rail whose fresh send of this profile reads the ledger before the server hears
+/// of it: without an RPC endpoint it refuses the send as a configuration error, and retains
+/// nothing, so a test here cannot retain a request of that rail.
+fn retained_request(rail: &Rail<'_>, id: &str) -> Option<(Sandbox, Mock)> {
     let net = rail.network;
     let fixtures = rail.fixtures;
     // The fixture's own agent when the rail derives it from the agent seed, else a key in its
@@ -779,15 +783,23 @@ fn retained_request(rail: &Rail<'_>, id: &str) -> (Sandbox, Mock) {
     let refused = sent
         .as_ref()
         .err()
-        .map(|error| format!("{:?}: {}", error.code, error.message));
-    assert!(sent.is_err(), "the server did not answer");
+        .map(|error| (error.code, error.message.clone()));
+    assert!(sent.is_err(), "{net}: the server did not answer");
+    let retained = allowit_sdk::execution::retained(&root, net, None, id).unwrap();
+    if calls.load(std::sync::atomic::Ordering::SeqCst) == 0
+        && retained.is_none()
+        && refused.as_ref().map(|(code, _)| *code)
+            == Some(allowit_sdk::error::Error::config("").code)
+    {
+        eprintln!("{net}: a fresh send needs the ledger first: {refused:?}");
+        return None;
+    }
     assert!(
         calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
         "{net}: the send did not reach the server: {refused:?}"
     );
-    let retained = allowit_sdk::execution::retained(&root, net, None, id).unwrap();
-    assert!(retained.is_some(), "the rail retains the request");
-    (sandbox, server)
+    assert!(retained.is_some(), "{net}: the rail retains the request");
+    Some((sandbox, server))
 }
 
 /// `status` of a request that the journal retains reads it under the installed profile that
@@ -797,9 +809,13 @@ fn retained_request(rail: &Rail<'_>, id: &str) -> (Sandbox, Mock) {
 #[test]
 fn status_reads_a_retained_request_under_its_installed_profile() {
     use std::sync::atomic::Ordering;
+    let mut ran = 0;
     each_rail(Feature::Transfer, |rail| {
         let net = rail.network;
-        let (sandbox, server) = retained_request(rail, "pay-0001");
+        let Some((sandbox, server)) = retained_request(rail, "pay-0001") else {
+            return;
+        };
+        ran += 1;
         let node = Mock::new();
         let rpc = node.url.clone();
         let (done, calls, serving) = unavailable(server.listener.try_clone().unwrap());
@@ -820,6 +836,7 @@ fn status_reads_a_retained_request_under_its_installed_profile() {
             "{net}: the server is asked"
         );
     });
+    assert!(ran > 0, "no rail retained a request");
 }
 
 /// Without an installed profile for its wallet, `status` of a retained request reads it
@@ -827,9 +844,13 @@ fn status_reads_a_retained_request_under_its_installed_profile() {
 #[test]
 fn status_recovers_a_retained_request_without_its_profile() {
     use std::sync::atomic::Ordering;
+    let mut ran = 0;
     each_rail(Feature::Transfer, |rail| {
         let net = rail.network;
-        let (sandbox, server) = retained_request(rail, "pay-0002");
+        let Some((sandbox, server)) = retained_request(rail, "pay-0002") else {
+            return;
+        };
+        ran += 1;
         std::fs::remove_dir_all(sandbox.config().join("public-profiles")).unwrap();
         let node = Mock::new();
         let rpc = node.url.clone();
@@ -849,4 +870,5 @@ fn status_recovers_a_retained_request_without_its_profile() {
         );
         node.assert_untouched();
     });
+    assert!(ran > 0, "no rail retained a request");
 }
