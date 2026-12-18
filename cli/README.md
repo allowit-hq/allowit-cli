@@ -581,7 +581,8 @@ allowit policy build POLICY_ID --owner-key owner --origin ORIGIN --out wallet.co
    reads. The owner signs in to the trusted server key: `--server-key`, or the key that `rail trust` pinned; two
    keys that differ stop the command.
 2. The rail of the policy builds the wallet code in `custom-build/` of the configuration directory. The build
-   prints the tools that it needs when one is missing (`custom_toolchain_missing`).
+   prints the tools that it needs when one is missing (`custom_toolchain_missing`). A rail that runs the policy in
+   a program that its network already holds builds its rules with no tool and compiles nothing.
 3. The command hands the code to the server, which reports the hash that it computed
    (`custom_code_hash_mismatch` when it differs).
 4. `policy deploy` then creates and funds the wallet with one owner signature; the server uploads the code first. A
