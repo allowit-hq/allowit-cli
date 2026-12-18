@@ -751,10 +751,12 @@ fn retained_request(rail: &Rail<'_>, id: &str) -> (Sandbox, Mock) {
         .find(|info| info.id == net)
         .unwrap()
         .family;
+    // One base unit of the wallet's installed asset: the fixture's token need not be the asset
+    // that the profile installs, and a send of another asset is refused before the server.
     let amount = allowit_sdk::input::asset::parse(
         family,
         rail.plugin.tokens(net),
-        &format!("{}:1", fixtures.token.code),
+        "1",
         allowit_sdk::input::asset::Use::Spend,
     )
     .unwrap();
@@ -781,7 +783,7 @@ fn retained_request(rail: &Rail<'_>, id: &str) -> (Sandbox, Mock) {
     assert!(sent.is_err(), "the server did not answer");
     assert!(
         calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
-        "{net}: the send reached the server: {refused:?}"
+        "{net}: the send did not reach the server: {refused:?}"
     );
     let retained = allowit_sdk::execution::retained(&root, net, None, id).unwrap();
     assert!(retained.is_some(), "the rail retains the request");
