@@ -880,8 +880,9 @@ fn readme_section(heading: &str) -> &'static str {
         .unwrap_or_else(|| panic!("cli/README.md has {heading:?}"))
 }
 
-/// An allowance wallet holds only what the owner transfers to it: the setup and `policy fund`
-/// move no tokens, so the order of commands names that deposit and its address.
+/// An allowance wallet holds only what the owner moves into it: the setup moves no tokens, so the
+/// order of commands names that deposit and its address, and `policy fund` moves its amount from
+/// the owner's account with the allowance that it raises.
 #[test]
 fn the_readme_allowance_wallet_names_the_deposit_of_its_asset() {
     let section = readme_section("### Wallet kinds and the order of owner commands");
@@ -896,7 +897,9 @@ fn the_readme_allowance_wallet_names_the_deposit_of_its_asset() {
         "moves no tokens",
         "the owner deposits the asset into the wallet by a transfer",
         "the setup's output names as `wallet`",
-        "`policy fund` raises the allowance later and moves no tokens either",
+        "or later by `policy fund`",
+        "`policy fund` moves its amount from the owner's associated token account into the wallet and raises the allowance by it, in one transaction that the owner signs",
+        "refused with the code `owner_balance_low` before anything is signed",
     ] {
         assert!(bullet.contains(words), "{words:?} is missing from {bullet}");
     }

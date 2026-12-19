@@ -541,12 +541,13 @@ commands follows the kind of wallet.
   `policy activate` and `policy export`, as in the steps above.
 - A Native wallet that is an allowance on a token account of the owner: `wallet setup --asset ASSET --amount AMOUNT`
   opens that token account where it does not exist yet and approves the allowance for the agent and the server. It
-  moves no tokens, and no command of this CLI moves them: the owner deposits the asset into the wallet by a transfer
-  of it to the address that the setup's output names as `wallet` (its `funding` says so). A wallet that holds none
-  of its asset has nothing to spend: `wallet show` prints a balance of 0 and every `exec` fails. Then `policy
-  generate --kind native --installation ID` drafts the policy for that installation, `policy activate` binds it and
-  `policy export` saves the profile. `policy fund` raises the allowance later and moves no tokens either: more of
-  the asset reaches the wallet only by another transfer to that address. `wallet setup` and `policy fund` answer
+  moves no tokens: the owner deposits the asset into the wallet by a transfer of it to the address that the setup's
+  output names as `wallet` (its `funding` says so), or later by `policy fund`. A wallet that holds none of its asset
+  has nothing to spend: `wallet show` prints a balance of 0 and every `exec` fails. Then `policy generate --kind
+  native --installation ID` drafts the policy for that installation, `policy activate` binds it and `policy export`
+  saves the profile. `policy fund` moves its amount from the owner's associated token account into the wallet and
+  raises the allowance by it, in one transaction that the owner signs; an owner whose account holds less is refused
+  with the code `owner_balance_low` before anything is signed. `wallet setup` and `policy fund` answer
   once the ledger has finalized their transaction, which the rail waits for up to its own bound (about a minute).
   A transaction that is still not final then exits 5 and names its hash: run the command again with the same
   request ID, and nothing is signed again while that transaction can still settle.
