@@ -88,7 +88,7 @@ pub(crate) struct Export {
 /// One owner step on an installed wallet with the owner's key and RPC endpoint alone
 #[derive(clap::Args, Debug)]
 pub(crate) struct Step {
-    /// Public selection from deployment, funding or an update
+    /// Public selection from deployment or an update
     pub policy_file: PathBuf,
     /// Named local owner key, independent of the selected agent key
     #[arg(long)]

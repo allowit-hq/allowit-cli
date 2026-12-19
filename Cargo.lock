@@ -66,7 +66,7 @@ dependencies = [
 [[package]]
 name = "allowit-sdk"
 version = "0.5.0"
-source = "git+https://github.com/allowit-hq/allowit-sdk.git?rev=bfd3dc959730027450dd8fa6a46ed22a75fe962f#bfd3dc959730027450dd8fa6a46ed22a75fe962f"
+source = "git+https://github.com/allowit-hq/allowit-sdk.git?rev=7f0a03ceaffdf6988878ea8272905eaeb80bdd71#7f0a03ceaffdf6988878ea8272905eaeb80bdd71"
 dependencies = [
  "allowit-core",
  "allowit-solana",
@@ -87,7 +87,7 @@ dependencies = [
 [[package]]
 name = "allowit-solana"
 version = "0.1.0"
-source = "git+https://github.com/allowit-hq/allowit-contracts-solana.git?rev=d44e1623d6383bc057ead7f246a6809e229b241d#d44e1623d6383bc057ead7f246a6809e229b241d"
+source = "git+https://github.com/allowit-hq/allowit-contracts-solana.git?rev=edd995e2ab1f6da214e1252fbab68e90fcb1ce82#edd995e2ab1f6da214e1252fbab68e90fcb1ce82"
 dependencies = [
  "allowit-core",
  "base64 0.22.1",
@@ -95,16 +95,20 @@ dependencies = [
  "bs58",
  "curve25519-dalek",
  "ed25519-dalek",
+ "proc-macro2",
+ "quote",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
  "sha2",
+ "sha3",
  "solana-address",
  "solana-hash",
  "solana-instruction 3.5.1",
  "solana-message",
  "solana-signature",
  "solana-transaction",
+ "syn 2.0.119",
  "zeroize",
 ]
 
@@ -1053,6 +1057,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keccak"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb26cec98cce3a3d96cbb7bced3c4b16e3d13f27ec56dbd62cbc8f39cfb9d653"
+dependencies = [
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1579,6 +1592,16 @@ name = "sha2-const-stable"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f179d4e11094a893b82fff208f74d448a7512f99f5a0acbd5c679b705f83ed9"
+
+[[package]]
+name = "sha3"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874"
+dependencies = [
+ "digest",
+ "keccak",
+]
 
 [[package]]
 name = "shlex"

@@ -173,6 +173,23 @@ Runtime configuration does not install another vendor.
 Printed CLI examples use the effective selected rail, then the first rail in build order.
 Reading help or the guide does not create settings or inspect private keys.
 
+### Units
+
+`rail show` names each asset of the rail with its decimals: the text form prints `tokens` as `CODE (DECIMALS)`, for
+example `USDC (6)`, and JSON prints `decimals` for each token. An amount that an owner command takes as a decimal
+(`--amount` of `wallet setup`, `policy deploy`, `policy fund` and `policy withdraw`, `--fee-asset-amount`, a param
+value of `policy update` or `params set`) is in the unit of its asset; its base units are that amount times ten to
+the power of the asset's decimals. `--fee-limit` and the other fee flags take the network's base units: the smallest
+unit of the asset that `rail show` marks `native`, in which the network charges its fees.
+
+Two commands read `--amount` otherwise:
+
+- `exec --amount` takes `CODE:DECIMAL` (or `CODE:ISSUER:DECIMAL`, `CONTRACT:DECIMAL`) in the unit of the named
+  asset, such as `USDC:5` for five USDC. A bare `INTEGER` is base units of the installed asset: `--amount 5` of a
+  6-decimal asset is 0.000005 of it. A redeem's `--amount` and a deposit's `--token-out` are `INTEGER` vault shares
+  only.
+- `price --amount` takes `INTEGER` base units of what it sells.
+
 ## Local keys and selections
 
 The CLI stores wallet and key selections separately for each canonical rail identifier.
@@ -309,9 +326,10 @@ It queries the configured settlement service for the original packet and verifie
 server policy reads with `allowit::price`. It needs no key, server or credit, and it moves nothing.
 
 ```sh
-allowit price VAULT                          # what one share of a SEP-56 vault pays, and the wallet's position
+allowit price VAULT                          # what one share of a vault pays, and the wallet's position
 allowit price VAULT --amount 500000000       # what redeeming that many share units pays
-allowit price native USDC --amount 50000000  # what selling 5 XLM pays at the best bids of the order book
+allowit price native USDC --amount 50000000  # on a rail with an order book: what selling 50000000 base units
+                                             # of the native asset pays at its best bids
 ```
 
 For a vault, the vault itself names the price with its own valuation, read without a signature; `--holder`
@@ -507,11 +525,43 @@ Pass an independent RPC endpoint with `--rpc-url URL`, or configure it for the s
 Use stable request IDs to resume interrupted owner operations.
 
 1. Generate and review the public policy draft.
-2. For a Native wallet, run `policy deploy` with the agent key, the server address and `--amount`, and no executable: one owner transaction creates the agent's wallet account and funds it with the amount plus the network's reserve and a fee float, and the server binds the draft to it. Its fee limit bounds the bid of that transaction. For a contract wallet, supply the reviewed executable and run `policy deploy` with explicit agent and server addresses and `--amount`. The owner signs one transaction: it creates the wallet and moves the amount into it. A wallet of another asset than XLM also takes `--fee-asset-amount`, the XLM from which it repays network fees. The server uploads the code; the owner signs no upload. For a Custom wallet, build its code first with `policy build`; the server uploads that code.
+2. For a Native wallet, run `policy deploy` with the agent key, the server address and `--amount`, and no executable: one owner transaction creates the agent's wallet account and funds it with the amount plus the network's reserve and a fee float, and the server binds the draft to it. Its fee limit bounds the bid of that transaction. For a contract wallet, supply the reviewed executable and run `policy deploy` with explicit agent and server addresses and `--amount`. The owner signs one transaction: it creates the wallet and moves the amount into it. On a rail whose contract wallet repays its own network fees, a wallet of another asset than the network's native asset also takes `--fee-asset-amount`, the native asset from which it repays them; a rail whose server pays the fees of a wallet's payments refuses that flag. The server uploads the code; the owner signs no upload. For a Custom wallet, build its code first with `policy build`; the server uploads that code, unless the rail runs the policy in a program that its network already holds (see [Wallet kinds and the order of owner commands](#wallet-kinds-and-the-order-of-owner-commands)).
 3. Run `policy fund` to add funds to a deployed wallet later.
 4. Run `policy activate` for the exact source and parameters.
 5. Run `policy export` with the completed activation ID. This saves the verified public profile locally and prints its public descriptor.
 6. Select the agent key and wallet. Then use `exec` and `status`.
+
+### Wallet kinds and the order of owner commands
+
+Which commands install a wallet of each kind is the rail's: `rail show` lists the commands that it serves, and a
+command that its rail refuses for a kind exits with the rail's reason before anything is signed. The order of the
+commands follows the kind of wallet.
+
+- A Native wallet that is an account of the agent: `policy deploy` without an executable creates and funds it, then
+  `policy activate` and `policy export`, as in the steps above.
+- A Native wallet that is an allowance on a token account of the owner: `wallet setup --asset ASSET --amount AMOUNT`
+  opens that token account where it does not exist yet and approves the allowance for the agent and the server. It
+  moves no tokens, and no command of this CLI moves them: the owner deposits the asset into the wallet by a transfer
+  of it to the address that the setup's output names as `wallet` (its `funding` says so). A wallet that holds none
+  of its asset has nothing to spend: `wallet show` prints a balance of 0 and every `exec` fails. Then `policy
+  generate --kind native --installation ID` drafts the policy for that installation, `policy activate` binds it and
+  `policy export` saves the profile. `policy fund` raises the allowance later and moves no tokens either: more of
+  the asset reaches the wallet only by another transfer to that address. `wallet setup` and `policy fund` answer
+  once the ledger has finalized their transaction, which the rail waits for up to its own bound (about a minute).
+  A transaction that is still not final then exits 5 and names its hash: run the command again with the same
+  request ID, and nothing is signed again while that transaction can still settle.
+- A contract wallet (Simple, Standard or Custom): `policy deploy --executable FILE` creates and funds it with one owner
+  signature. On a rail whose wallets of one kind run in one program that its network already holds, `FILE` is that
+  program's file as the network's wallet template names it: the rail compares its SHA-256 with the template and
+  refuses other bytes, and the server uploads nothing. Such a wallet may have no activation and no export: the
+  document that `policy deploy` prints selects it for every later owner command, and `policy fund` deposits into it.
+  A Custom wallet whose policy the rail runs as rules of such a program takes the output of `policy build --out` as
+  `FILE`.
+
+An installed wallet then takes the owner steps of the [treasury workflow](#treasury-workflow) that its rail serves:
+`policy update`, `policy verify`, `policy pause`, `policy resume`, `policy withdraw` and `policy close`.
+`policy export-pair` prints, for a draft or an installed wallet, what the server evaluates and what the
+wallet enforces. `wallet show` prints the wallet's `balance` where the rail reads it.
 
 ### Build a Custom wallet
 
@@ -531,10 +581,13 @@ allowit policy build POLICY_ID --owner-key owner --origin ORIGIN --out wallet.co
    reads. The owner signs in to the trusted server key: `--server-key`, or the key that `rail trust` pinned; two
    keys that differ stop the command.
 2. The rail of the policy builds the wallet code in `custom-build/` of the configuration directory. The build
-   prints the tools that it needs when one is missing (`custom_toolchain_missing`).
+   prints the tools that it needs when one is missing (`custom_toolchain_missing`). A rail that runs the policy in
+   a program that its network already holds builds its rules with no tool and compiles nothing.
 3. The command hands the code to the server, which reports the hash that it computed
    (`custom_code_hash_mismatch` when it differs).
-4. `policy deploy` then creates and funds the wallet with one owner signature; the server uploads the code first.
+4. `policy deploy` then creates and funds the wallet with one owner signature; the server uploads the code first. A
+   rail that runs the policy in a program that its network already holds uploads nothing: the code that the build
+   prints is the policy's rules for that program, and the creation names that program's code.
 
 The command prints the `code hash`. A revised policy source needs a new build.
 
@@ -543,7 +596,8 @@ The selected capability validates addresses, fee units, executable format and na
 Use each command’s `--help` for its required files and flags.
 `policy owner-status ID` reads original owner receipts without the owner key or a new signature.
 `policy deploy`, `policy fund` and `policy owner-status` print each owner transaction: its `action`, `transactionHash`, `ledger`, `status` and the rail's `explorer` link.
-With `--json`, `policy deploy` and `policy fund` keep the document that the next owner command reads and list these facts under `receipts`.
+With `--json`, `policy deploy` and `policy fund` list these facts under `receipts`, and `policy deploy` keeps the document that the next owner command reads.
+A funding outcome reports the refill and may not hold the policy: later owner commands read the document of the deployment or of the last update.
 
 Public profile versions are immutable. A new export does not replace a profile retained for historical status.
 If several profiles match, use `wallet use ADDRESS --profile VERSION` to select one explicitly.
@@ -554,8 +608,9 @@ Imports never infer approved source from an address. Native imports validate por
 A treasury owner delegates payments under a policy, changes its limits when obligations change and checks the
 wallet on the ledger at each step. This section is the reference walkthrough. Each command works on every rail that
 supports it; a rail without a step exits 3. `DRAFT` is the document that `policy generate` prints with `--json`.
-`WALLET` is the document that `policy deploy`, `policy fund` or `policy update` prints with `--json`: each of them
-selects the installed wallet for the next owner command.
+`WALLET` is the document that `policy deploy` or `policy update` prints with `--json`: each of them selects the
+installed wallet for the next owner command. `policy fund` changes no value of the wallet, so its output is not a
+`WALLET`: keep the document of the deployment or of the last update.
 
 ```sh
 # 1. Generate the treasury policy. Review its params in asset units and its two placements.
@@ -638,10 +693,14 @@ allowit --rpc-url URL policy withdraw wallet.json --owner-key owner --request-id
 
 `policy pause` ends the agent's payments, and `policy resume` allows them again. `policy withdraw` returns
 `--amount AMOUNT` of the installed asset to the owner. Without `--amount` it returns every spendable unit of the
-installed asset; from a contract wallet it also returns, as a second transaction, the XLM that the wallet holds
-for its fees. The wallet stays, and a Native wallet account keeps its reserve. `policy close` closes a Native
-wallet account: what it holds returns to the owner, and the account leaves the network. A contract wallet does not close. A step whose result the ledger already shows signs and sends nothing,
-and its output lists no transaction. `--fee-limit` bounds the fee of each transaction, in the rail's base units.
+installed asset; from a contract wallet that repays its own fees it also returns, as a second transaction, the
+network's native asset that the wallet holds for them. The wallet stays, and a Native wallet account keeps its reserve. `policy close` closes a Native
+wallet account: what it holds returns to the owner, and the account leaves the network. A contract wallet closes only where its rail closes it: what it holds returns to
+the owner first; a rail that keeps its contract wallets refuses the step before anything is signed. A step whose result the ledger
+already shows, under a new request ID, is the rail's: one rail signs and sends nothing and lists no transaction,
+another refuses the step before anything is signed and exits non-zero with its reason, such as a wallet that is
+paused already, running already, closed already or holds nothing to return. A script that pauses and then
+withdraws reads such a refusal of the pause and still runs the withdraw. `--fee-limit` bounds the fee of each transaction, in the rail's base units.
 Run an interrupted step again with the same `--request-id` and arguments. When the owner key already signed a
 transaction, the CLI sends that saved transaction again and asks nothing: this includes a transaction that the
 endpoint rejected. The CLI builds another transaction, and asks the owner again, only when none was signed, or
