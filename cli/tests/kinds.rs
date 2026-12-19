@@ -926,3 +926,22 @@ fn the_readme_owner_steps_name_both_answers_to_an_applied_step() {
         assert!(text.contains(words), "{words:?} is missing");
     }
 }
+
+/// `policy fund` confirms the rail's own question before the owner signs, and the refill moves its
+/// amount out of the owner's account (see the README above), so that question may not tell the owner
+/// that no asset moves.
+#[test]
+#[ignore = "the pinned SDK still holds a rail whose refill question says that no wallet asset moves; \
+            the repin to the rail that names the transfer from the owner's account removes this ignore"]
+fn the_refill_question_does_not_say_that_nothing_moves() {
+    every_rail(|rail| {
+        let Some(asked) = allowit_sdk::owner::question(
+            rail.network,
+            allowit_sdk::owner::Question::Fund { amount: "2.5" },
+        ) else {
+            return;
+        };
+        assert!(asked.contains("2.5"), "{asked}");
+        assert!(!asked.contains("no wallet asset moves"), "{asked}");
+    });
+}
