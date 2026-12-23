@@ -10,6 +10,7 @@ use common::{Mock, Sandbox, code, each_rail, stderr, stdout};
 /// placement that the server evaluates and the one that the wallet enforces. JSON is the SDK's
 /// pair as it is; the text form names both placements. Nothing reads the network or the server.
 #[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn a_paired_export_prints_the_rails_placements_of_a_draft() {
     each_rail(Feature::PairedExport, |rail| {
         let net = rail.network;
@@ -52,6 +53,7 @@ fn a_paired_export_prints_the_rails_placements_of_a_draft() {
 /// by the rail before it reads the owner's RPC endpoint, and no rail answers with Core's refusal
 /// of a rail that does not verify an installation.
 #[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn a_verification_of_a_document_that_is_no_installation_is_the_rails_refusal() {
     each_rail(Feature::Verify, |rail| {
         let net = rail.network;

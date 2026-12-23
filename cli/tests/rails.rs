@@ -480,6 +480,7 @@ fn rail_conflict_and_secret_material_in_a_public_profile_fail_before_transport()
 /// refuses every call leaves the wallet shown, with a warning and no balance; a rail without
 /// the function reads nothing.
 #[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn wallet_show_reads_the_balance_at_the_selected_rpc_endpoint() {
     use std::sync::{
         Arc,
@@ -807,6 +808,7 @@ fn retained_request(rail: &Rail<'_>, id: &str) -> Option<(Sandbox, Mock)> {
 /// then reads a finalized deposit or a lapsed payment on the ledger, not only the server's
 /// account of it. The retained recovery alone takes no RPC endpoint.
 #[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn status_reads_a_retained_request_under_its_installed_profile() {
     use std::sync::atomic::Ordering;
     let mut ran = 0;
@@ -842,6 +844,7 @@ fn status_reads_a_retained_request_under_its_installed_profile() {
 /// Without an installed profile for its wallet, `status` of a retained request reads it
 /// through the retained recovery, from the server that the request went to.
 #[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn status_recovers_a_retained_request_without_its_profile() {
     use std::sync::atomic::Ordering;
     let mut ran = 0;
