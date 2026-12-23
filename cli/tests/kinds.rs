@@ -774,10 +774,12 @@ fn a_native_draft_deploys_without_an_executable_and_a_contract_draft_needs_one()
 /// TASK-1157: `policy pause`, `resume`, `withdraw` and `close` are owner steps that need no
 /// Allowit server. A run that cannot ask the owner, with no `--yes` and no terminal, ends
 /// before any key or network access and names what the command does. With `--yes`, a policy
-/// file that is no installation is refused by the rail before it states any transaction, or
-/// the rail has no such step: no command signs in to the server, whose address answers nothing
-/// here, and none asks for a sign-in origin. The rail's own statement of each transaction,
-/// which the owner confirms before the key signs, is the subject of the rail's tests.
+/// file that is no installation is refused by the rail itself before it states any transaction:
+/// every registered rail builds these steps, so none answers with Core's refusal of a rail
+/// without them. No command signs in to the server, whose address answers nothing here, none
+/// reads the owner's RPC endpoint for a document that is no installation, and none asks for a
+/// sign-in origin. The rail's own statement of each transaction, which the owner confirms
+/// before the key signs, is the subject of the rail's tests.
 #[test]
 fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
     every_rail(|rail| {
@@ -789,10 +791,14 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
         sandbox.ok(&["rail", "trust", "http://127.0.0.1:9", &server]);
         sandbox.ok(&["keys", "generate", "owner"]);
         let document = sandbox.private_file("wallet.json", "{}");
+        // The owner's RPC endpoint: a refusal of the document comes before any read of it. The
+        // hermetic run opens no socket, so only the end-to-end run listens there and counts reads.
+        let rpc = cfg!(feature = "e2e").then(Mock::new);
+        let rpc_url = rpc.as_ref().map_or("http://127.0.0.1:9", |rpc| &rpc.url);
         let step = |verb: &str, extra: &[&str]| {
             let mut args = vec![
                 "--rpc-url",
-                "http://127.0.0.1:9",
+                rpc_url,
                 "policy",
                 verb,
                 document.to_str().unwrap(),
@@ -843,7 +849,7 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
             let mut confirmed = extra.to_vec();
             confirmed.push("--yes");
             let refused = step(verb, &confirmed);
-            // The rail's refusal of the document (2), or of a step that it does not have (3).
+            // The rail's refusal of the document: an input (2) or a configuration (3) error.
             assert!(
                 matches!(code(&refused), Some(2 | 3)),
                 "{verb}: {}",
@@ -852,10 +858,92 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
             let text = stderr(&refused);
             assert!(!text.contains("pass --yes to confirm"), "{verb}: {text}");
             assert!(!text.contains("127.0.0.1:9"), "{verb}: {text}");
+            // Core's answer for a rail that has no owner step without its server.
+            assert!(
+                !text.contains("takes no owner step without its server"),
+                "{}: {verb}: {text}",
+                rail.network
+            );
+            if let Some(rpc) = &rpc {
+                rpc.assert_untouched();
+            }
         }
         // The steps take no sign-in origin: no server session exists for them.
         let origin = step("pause", &["--origin", "http://localhost:5173"]);
         assert_eq!(code(&origin), Some(2), "{}", stderr(&origin));
         assert!(stderr(&origin).contains("--origin"), "{}", stderr(&origin));
+    });
+}
+
+/// The README section of one heading, up to the next heading of any level.
+fn readme_section(heading: &str) -> &'static str {
+    include_str!("../README.md")
+        .split(&format!("{heading}\n"))
+        .nth(1)
+        .and_then(|rest| rest.split("\n#").next())
+        .unwrap_or_else(|| panic!("cli/README.md has {heading:?}"))
+}
+
+/// An allowance wallet holds only what the owner moves into it: the setup moves no tokens, so the
+/// order of commands names that deposit and its address, and `policy fund` moves its amount from
+/// the owner's account with the allowance that it raises.
+#[test]
+fn the_readme_allowance_wallet_names_the_deposit_of_its_asset() {
+    let section = readme_section("### Wallet kinds and the order of owner commands");
+    let bullet = section
+        .split("\n- ")
+        .find(|item| item.starts_with("A Native wallet that is an allowance"))
+        .expect("the section has the allowance wallet")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for words in [
+        "moves no tokens",
+        "the owner deposits the asset into the wallet by a transfer",
+        "the setup's output names as `wallet`",
+        "or later by `policy fund`",
+        "`policy fund` moves its amount from the owner's associated token account into the wallet and raises the allowance by it, in one transaction that the owner signs",
+        "refused with the code `owner_balance_low` before anything is signed",
+    ] {
+        assert!(bullet.contains(words), "{words:?} is missing from {bullet}");
+    }
+}
+
+/// A step whose result the ledger already shows is the rail's: the README does not promise that
+/// every rail answers it with no transaction, and it names the refusal that a script reads.
+#[test]
+fn the_readme_owner_steps_name_both_answers_to_an_applied_step() {
+    let text = include_str!("../README.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        !text.contains("A step whose result the ledger already shows signs and sends nothing"),
+        "the README promises an empty step on every rail"
+    );
+    for words in [
+        "A step whose result the ledger already shows, under a new request ID, is the rail's",
+        "one rail signs and sends nothing and lists no transaction",
+        "another refuses the step before anything is signed and exits non-zero with its reason",
+        "A script that pauses and then withdraws reads such a refusal of the pause and still runs the withdraw",
+    ] {
+        assert!(text.contains(words), "{words:?} is missing");
+    }
+}
+
+/// `policy fund` confirms the rail's own question before the owner signs, and the refill moves its
+/// amount out of the owner's account (see the README above), so that question may not tell the owner
+/// that no asset moves.
+#[test]
+fn the_refill_question_does_not_say_that_nothing_moves() {
+    every_rail(|rail| {
+        let Some(asked) = allowit_sdk::owner::question(
+            rail.network,
+            allowit_sdk::owner::Question::Fund { amount: "2.5" },
+        ) else {
+            return;
+        };
+        assert!(asked.contains("2.5"), "{asked}");
+        assert!(!asked.contains("no wallet asset moves"), "{asked}");
     });
 }

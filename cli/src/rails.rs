@@ -285,6 +285,32 @@ impl Rail {
             vec![]
         }
     }
+    /// The installed profile that sent a retained request: the profile of
+    /// its wallet resolves with its pinned server key, names the request's
+    /// policy and digest, and is on the server that serves the request.
+    /// Anything else is `None`, and the retained recovery reads the request.
+    fn retained_profile(
+        &self,
+        cx: &mut Ctx,
+        wallet: Option<&str>,
+        policy: Option<&str>,
+        server: &str,
+    ) -> Option<allowit_sdk::profiles::Profile> {
+        let p = self.profile(cx, wallet).ok()?;
+        let installed = format!(
+            "{}@{}",
+            p.description().policy_id,
+            p.description().module_digest
+        );
+        if policy != Some(installed.as_str()) {
+            return None;
+        }
+        if crate::config::parse_origin(server).ok()? != p.server_origin() {
+            return None;
+        }
+        let authority = crate::presign::authority(cx, self.0, &p).ok()?;
+        p.with_authority(&authority).ok()
+    }
     fn show(cx: &mut Ctx, json: &serde_json::Value, text: &serde_json::Value) {
         if cx.out.json {
             cx.out.json_value(json);
@@ -563,8 +589,41 @@ impl Rail {
                 Some(origin) => origin.to_owned(),
                 None => cx.server_url()?,
             };
-            crate::flush_stderr(&mut cx.out.stderr);
-            allowit_sdk::execution::recover(recovery, signer, &server, &root, id, wait, None)?
+            // The installed profile that sent the request reads it with the
+            // agent's RPC endpoint, as `status` of a request that the journal
+            // does not retain does. The retained recovery takes no RPC
+            // endpoint, so the rail cannot read the ledger through it.
+            let read = match self.retained_profile(
+                cx,
+                binding.wallet.as_deref(),
+                binding.policy.as_deref(),
+                &server,
+            ) {
+                Some(p) => {
+                    let rpc = cx.rpc_url(self.0)?;
+                    crate::flush_stderr(&mut cx.out.stderr);
+                    allowit_sdk::progress::report(
+                        "Reading the request under its installed profile",
+                    );
+                    match allowit_sdk::execution::status(p, signer, &root, rpc, id, wait) {
+                        // The profile no longer binds this request, for example
+                        // after a params update: the retained recovery reads it.
+                        Err(error) if error.code == crate::exit::Exit::Config.code() => None,
+                        other => Some(other?),
+                    }
+                }
+                None => None,
+            };
+            match read {
+                Some(out) => out,
+                None => {
+                    let signer = self.signer(cx)?;
+                    crate::flush_stderr(&mut cx.out.stderr);
+                    allowit_sdk::execution::recover(
+                        recovery, signer, &server, &root, id, wait, None,
+                    )?
+                }
+            }
         } else {
             let p = binding.profile.ok_or_else(|| {
                 crate::error::Error::config("Status has no resolved profile or retained operation")

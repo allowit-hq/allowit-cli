@@ -60,7 +60,10 @@ pub(crate) fn run(args: Args, cx: &mut Ctx) -> Result<i32> {
             v.join(", ")
         }
     };
-    let codes: Vec<&str> = adapter.tokens().iter().map(|t| t.code).collect();
+    // Each asset with its decimals: an amount in the asset's base units is the decimal amount
+    // times ten to that power.
+    let units: Vec<String> = adapter.tokens().iter().map(token_units).collect();
+    let units: Vec<&str> = units.iter().map(String::as_str).collect();
     // The same keys as the JSON form, in its order; lists print joined.
     let rows = vec![
         vec!["rail".to_owned(), info.id.into()],
@@ -71,7 +74,7 @@ pub(crate) fn run(args: Args, cx: &mut Ctx) -> Result<i32> {
         vec!["ops".into(), list(caps.ops)],
         vec!["available".into(), list(caps.verbs)],
         vec!["notAvailable".into(), list(&unavailable)],
-        vec!["tokens".into(), list(&codes)],
+        vec!["tokens".into(), list(&units)],
         vec![
             "wallet".into(),
             settings.wallet.unwrap_or_else(|| "-".into()),
@@ -80,4 +83,9 @@ pub(crate) fn run(args: Args, cx: &mut Ctx) -> Result<i32> {
     ];
     cx.out.table(&rows);
     Ok(0)
+}
+
+/// An asset as the text form of `rail show` names it: its code and, in parentheses, its decimals.
+fn token_units(token: &crate::rails::asset::Token) -> String {
+    format!("{} ({})", token.code, token.decimals)
 }

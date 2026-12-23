@@ -57,6 +57,23 @@ fn rail_ls_and_show_list_exactly_the_registered_rails() {
             "{}: rail show reports the plugin's operations",
             rail.network
         );
+        // The text form names each asset with its decimals, as JSON does with `decimals`.
+        let text = sandbox.ok(&["rail", "show", rail.network]);
+        let row = text
+            .lines()
+            .find_map(|line| line.strip_prefix("tokens "))
+            .unwrap_or_else(|| panic!("no tokens row in\n{text}"))
+            .trim()
+            .to_owned();
+        let tokens = rail.plugin.tokens(rail.network);
+        let named: Vec<String> = tokens
+            .iter()
+            .map(|t| format!("{} ({})", t.code, t.decimals))
+            .collect();
+        assert_eq!(row, named.join(", "), "{}", rail.network);
+        for (token, shown) in tokens.iter().zip(&shown["tokens"].as_array().unwrap()[..]) {
+            assert_eq!(shown["decimals"], token.decimals, "{}", rail.network);
+        }
     });
 }
 
@@ -458,6 +475,64 @@ fn rail_conflict_and_secret_material_in_a_public_profile_fail_before_transport()
     });
 }
 
+/// `wallet show` reads what the wallet holds through the rail's `balance` function at the RPC
+/// endpoint that the owner selected, for every rail that registers the function. A node that
+/// refuses every call leaves the wallet shown, with a warning and no balance; a rail without
+/// the function reads nothing.
+#[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
+fn wallet_show_reads_the_balance_at_the_selected_rpc_endpoint() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    every_rail(|rail| {
+        let net = rail.network;
+        let (sandbox, profile) = profile_sandbox(rail);
+        let reads = allowit_sdk::plugins::policy_function(rail.plugin.id(), "balance").is_some();
+        let node = Mock::new();
+        let url = node.url.clone();
+        node.listener.set_nonblocking(true).unwrap();
+        let (done, calls) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let serving = {
+            let (done, calls) = (done.clone(), calls.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    match node.listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream.set_nonblocking(false).unwrap();
+                            let (_, request) = common::read_request(&mut stream);
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            let error = json!({"code": -32000, "message": "unavailable"});
+                            let id = request.get("id").cloned().unwrap_or(Value::Null);
+                            let answer = json!({"jsonrpc": "2.0", "id": id, "error": error});
+                            common::reply(&mut stream, 200, &answer);
+                        }
+                        Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+                    }
+                }
+            })
+        };
+        let output = sandbox.run(&["--json", "--rpc-url", &url, "--rail", net, "wallet", "show"]);
+        done.store(true, Ordering::SeqCst);
+        serving.join().unwrap();
+        assert_eq!(code(&output), Some(0), "{net}: {}", stderr(&output));
+        let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(shown["wallet"], common::describe(rail, &profile).wallet);
+        assert!(shown.get("balance").is_none(), "{net}: {shown}");
+        let warned = stderr(&output).contains("the balance was not read");
+        assert_eq!(warned, reads, "{net}: {}", stderr(&output));
+        assert_eq!(
+            calls.load(Ordering::SeqCst) > 0,
+            reads,
+            "{net}: the balance read goes to the selected endpoint"
+        );
+    });
+}
+
 #[test]
 fn wallet_selection_keeps_its_checksum_and_exact_profile_binding() {
     every_rail(|rail| {
@@ -560,4 +635,243 @@ fn verbose_details_are_data_lines() {
         assert!(text.lines().any(|l| l.starts_with("config  ")), "{text}");
         common::assert_data(&text, "rail show -v");
     });
+}
+
+/// The Units section of the README names every reading of `--amount`: an owner command's decimal
+/// in the unit of its asset, and the `INTEGER` base units that `exec` and `price` read.
+#[test]
+fn the_readme_units_name_the_integer_base_units_of_exec_and_price() {
+    let readme = include_str!("../README.md");
+    let units = readme
+        .split("### Units\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("cli/README.md has a Units section");
+    let exec_item = units
+        .split("\n- ")
+        .find(|item| item.starts_with("`exec --amount`"))
+        .expect("the Units section names exec --amount");
+    assert!(exec_item.contains("`CODE:DECIMAL`"), "{exec_item}");
+    assert!(
+        exec_item.contains("A bare `INTEGER` is base units of the installed asset"),
+        "{exec_item}"
+    );
+    assert!(
+        units.contains("- `price --amount` takes `INTEGER` base units"),
+        "{units}"
+    );
+}
+
+/// Answers every connection on `mock` with a 503 until `done` is set, and counts them.
+fn unavailable(
+    listener: std::net::TcpListener,
+) -> (
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    let (done, calls) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    listener.set_nonblocking(true).unwrap();
+    let serving = {
+        let (done, calls) = (done.clone(), calls.clone());
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        let _ = common::read_request(&mut stream);
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        common::reply(&mut stream, 503, &json!({"error": "unavailable"}));
+                    }
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+                }
+            }
+        })
+    };
+    (done, calls, serving)
+}
+
+/// A sandbox whose installed profile has an agent key on this device and the pinned key of its
+/// server, the mock, and a request `id` that the rail's journal retains: the agent sent it to the
+/// server, which did not answer. Returns the sandbox and the server.
+///
+/// `None` for a rail whose fresh send of this profile reads the ledger before the server hears
+/// of it: without an RPC endpoint it refuses the send as a configuration error, and retains
+/// nothing, so a test here cannot retain a request of that rail.
+fn retained_request(rail: &Rail<'_>, id: &str) -> Option<(Sandbox, Mock)> {
+    let net = rail.network;
+    let fixtures = rail.fixtures;
+    // The fixture's own agent when the rail derives it from the agent seed, else a key in its
+    // place, as the checks before signing set it up.
+    let keys = rail.plugin.keys();
+    let own = keys.derive(&fixtures.agent_seed).unwrap();
+    let mut profile: Value = serde_json::from_slice(&fixtures.public_profile).unwrap();
+    let seed = if common::describe(rail, &profile).agent == own.address() {
+        fixtures.agent_seed.to_vec()
+    } else {
+        let seed = vec![31; keys.entropy_bytes()];
+        profile["config"]["agent"] = json!(keys.derive(&seed).unwrap().address());
+        seed
+    };
+    let secret = keys.derive(&seed).unwrap().encoded_secret().to_string();
+    let described = common::describe(rail, &profile);
+    let mut sandbox = Sandbox::new("retained-status");
+    let server = Mock::new();
+    common::public_profile_fixture(&sandbox, &profile, &server.url);
+    sandbox.set("ALLOWIT_URL", &server.url);
+    let file = sandbox.private_file("agent.key", &secret);
+    sandbox.ok(&["rail", "use", net]);
+    sandbox.ok(&["keys", "import", "agent", file.to_str().unwrap()]);
+    sandbox.ok(&["keys", "use", "agent"]);
+    sandbox.ok(&["rail", "trust", &server.url, &described.server]);
+    // The agent's send, in this process: the rail retains the request before the server hears
+    // of it, and the server does not answer.
+    let root = sandbox.config();
+    let authority =
+        allowit_sdk::config::ServerAuthority::new(net, &server.url, &described.server).unwrap();
+    let installed = allowit_sdk::profiles::Cache::open(&root)
+        .unwrap()
+        .resolve(&allowit_sdk::profiles::Selector {
+            network: net.into(),
+            wallet: Some(described.wallet.clone()),
+            agent: Some(described.agent.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+        .with_authority(&authority)
+        .unwrap();
+    let signer = allowit_sdk::wallet::LocalSigner::from_seed(net, &seed).unwrap();
+    assert_eq!(signer.address(), described.agent);
+    let family = rail
+        .plugin
+        .networks()
+        .iter()
+        .find(|info| info.id == net)
+        .unwrap()
+        .family;
+    // One base unit of the wallet's installed asset: the fixture's token need not be the asset
+    // that the profile installs, and a send of another asset is refused before the server.
+    let amount = allowit_sdk::input::asset::parse(
+        family,
+        rail.plugin.tokens(net),
+        "1",
+        allowit_sdk::input::asset::Use::Spend,
+    )
+    .unwrap();
+    let request = allowit_sdk::execution::Request {
+        op: "transfer".into(),
+        to: fixtures.recipient.clone(),
+        amount,
+        token_out: None,
+        args: None,
+        request_id: id.into(),
+        wait: std::time::Duration::ZERO,
+        build_only: false,
+        wallet: Some(described.wallet.clone()),
+        paid_service: None,
+    };
+    let (done, calls, serving) = unavailable(server.listener.try_clone().unwrap());
+    let sent = allowit_sdk::execution::execute(installed, signer, &root, None, &request);
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    serving.join().unwrap();
+    let refused = sent
+        .as_ref()
+        .err()
+        .map(|error| (error.code, error.message.clone()));
+    assert!(sent.is_err(), "{net}: the server did not answer");
+    let retained = allowit_sdk::execution::retained(&root, net, None, id).unwrap();
+    if calls.load(std::sync::atomic::Ordering::SeqCst) == 0
+        && retained.is_none()
+        && refused.as_ref().map(|(code, _)| *code)
+            == Some(allowit_sdk::error::Error::config("").code)
+    {
+        eprintln!("{net}: a fresh send needs the ledger first: {refused:?}");
+        return None;
+    }
+    assert!(
+        calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "{net}: the send did not reach the server: {refused:?}"
+    );
+    assert!(retained.is_some(), "{net}: the rail retains the request");
+    Some((sandbox, server))
+}
+
+/// `status` of a request that the journal retains reads it under the installed profile that
+/// sent it, with the selected RPC endpoint, as `status` of any other request does: the rail
+/// then reads a finalized deposit or a lapsed payment on the ledger, not only the server's
+/// account of it. The retained recovery alone takes no RPC endpoint.
+#[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
+fn status_reads_a_retained_request_under_its_installed_profile() {
+    use std::sync::atomic::Ordering;
+    let mut ran = 0;
+    each_rail(Feature::Transfer, |rail| {
+        let net = rail.network;
+        let Some((sandbox, server)) = retained_request(rail, "pay-0001") else {
+            return;
+        };
+        ran += 1;
+        let node = Mock::new();
+        let rpc = node.url.clone();
+        let (done, calls, serving) = unavailable(server.listener.try_clone().unwrap());
+        let (node_done, _, node_serving) = unavailable(node.listener.try_clone().unwrap());
+        let output = sandbox.run(&["--rpc-url", &rpc, "--rail", net, "status", "pay-0001"]);
+        done.store(true, Ordering::SeqCst);
+        node_done.store(true, Ordering::SeqCst);
+        serving.join().unwrap();
+        node_serving.join().unwrap();
+        assert!(
+            stderr(&output).contains("Reading the request under its installed profile"),
+            "{net}: {}",
+            stderr(&output)
+        );
+        assert_ne!(code(&output), Some(0), "{net}: the server did not answer");
+        assert!(
+            calls.load(Ordering::SeqCst) > 0,
+            "{net}: the server is asked"
+        );
+    });
+    assert!(ran > 0, "no rail retained a request");
+}
+
+/// Without an installed profile for its wallet, `status` of a retained request reads it
+/// through the retained recovery, from the server that the request went to.
+#[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
+fn status_recovers_a_retained_request_without_its_profile() {
+    use std::sync::atomic::Ordering;
+    let mut ran = 0;
+    each_rail(Feature::Transfer, |rail| {
+        let net = rail.network;
+        let Some((sandbox, server)) = retained_request(rail, "pay-0002") else {
+            return;
+        };
+        ran += 1;
+        std::fs::remove_dir_all(sandbox.config().join("public-profiles")).unwrap();
+        let node = Mock::new();
+        let rpc = node.url.clone();
+        let (done, calls, serving) = unavailable(server.listener.try_clone().unwrap());
+        let output = sandbox.run(&["--rpc-url", &rpc, "--rail", net, "status", "pay-0002"]);
+        done.store(true, Ordering::SeqCst);
+        serving.join().unwrap();
+        assert!(
+            !stderr(&output).contains("installed profile"),
+            "{net}: {}",
+            stderr(&output)
+        );
+        assert_ne!(code(&output), Some(0), "{net}: the server did not answer");
+        assert!(
+            calls.load(Ordering::SeqCst) > 0,
+            "{net}: the recovery asks the server"
+        );
+        node.assert_untouched();
+    });
+    assert!(ran > 0, "no rail retained a request");
 }

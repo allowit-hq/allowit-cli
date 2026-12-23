@@ -4,7 +4,7 @@
 mod common;
 
 use allowit_sdk::{custom_build, plugins::Feature};
-use common::{Mock, Rail, Sandbox, code, each_rail, stderr};
+use common::{Mock, Rail, Sandbox, code, each_rail, stderr, stdout};
 use serde_json::{Value, json};
 
 const ID: &str = "Xg7IxRXCr2MhVdRrTFoYKeAw2iV4u463";
@@ -157,9 +157,14 @@ fn source_that_the_owner_did_not_sign_stops_the_build_before_it_compiles() {
     });
 }
 
+/// A build that needs a tool which is not installed is a typed refusal that says what to
+/// install, and no code reaches the server. A rail may build a source without any tool, as the
+/// rules of a program that its network already holds: it then hands that code to the server as
+/// any build does. At least one rail compiles the template's source.
 #[test]
 #[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
 fn a_missing_build_tool_is_a_typed_refusal_that_says_what_to_install() {
+    let mut refused = 0;
     each_rail(Feature::CustomBuild, |rail| {
         let source = source();
         let mut sandbox = Sandbox::new("build-toolchain");
@@ -182,13 +187,21 @@ fn a_missing_build_tool_is_a_typed_refusal_that_says_what_to_install() {
             ],
             vec![(200, admission(rail, &source)), (200, json!({}))],
         );
-        assert_eq!(code(&output), Some(2), "{}", stderr(&output));
         let error = error(&output);
-        assert_eq!(
-            error["error"]["api_code"],
-            custom_build::code::TOOLCHAIN_MISSING,
-            "{error}"
-        );
+        if error["error"]["api_code"] != custom_build::code::TOOLCHAIN_MISSING {
+            // The rail built the code with no tool: the command handed it to the server, whose
+            // empty reply names no hash.
+            assert_eq!(code(&output), Some(5), "{}: {error}", rail.network);
+            assert_eq!(requests.len(), 2, "{}: {requests:?}", rail.network);
+            assert!(
+                requests[1].starts_with(&format!("POST {}", custom_build::CODE_PATH)),
+                "{}: {requests:?}",
+                rail.network
+            );
+            return;
+        }
+        refused += 1;
+        assert_eq!(code(&output), Some(2), "{}", stderr(&output));
         // The catalogue's title, then the CLI's own text, which says what to install, as the cause.
         assert!(
             error["error"]["cause"]
@@ -200,6 +213,113 @@ fn a_missing_build_tool_is_a_typed_refusal_that_says_what_to_install() {
         // The source was read; no code was handed over.
         assert_eq!(requests.len(), 1);
     });
+    assert!(refused > 0, "no rail needs a tool to build the template");
+}
+
+/// A Custom source of a live run: its owner pays one vendor within two limits and is asked
+/// above a threshold. Its on-chain part is the canonical checks and the threshold's read.
+const ASKS_ITS_OWNER: &str = r#"use allowit::prelude::*;
+/// Let my agent pay the data vendor at most 1 USDC per payment and 5 USDC per day, only to that vendor. When a payment is above 0.5 USDC, ask me first.
+pub fn execute(ctx: &AllowitContext) -> allowit::Result {
+    // "pay"
+    allowit::operations(ctx, &ctx.params[allowit::OPERATIONS])?;
+    // "USDC"
+    allowit::tokens(ctx, &ctx.params[allowit::TOKENS])?;
+    // "per payment"
+    allowit::payment_limit(ctx, &ctx.params[allowit::PAYMENT_LIMIT])?;
+    // "per day"
+    allowit::daily_spending_limit(ctx, &ctx.params[allowit::DAILY_SPENDING_LIMIT])?;
+    // "only to that vendor"
+    allowit::destinations(ctx, &ctx.params[allowit::DESTINATIONS])?;
+    let threshold: i128 = allowit::param(ctx, "approval_threshold");
+    if ctx.request.amount > threshold {
+        // "When a payment is above 0.5 USDC, ask me first."
+        allowit::decision(ctx, &allowit::AllowitDecision {
+            id: "user_approval",
+            query: "Is this payment approved by the owner?",
+            deny_below: 10000,
+            allow_above: 10000,
+        })?;
+    }
+    Ok(())
+}
+"#;
+
+/// A rail that runs a policy in a program that its network already holds builds its code with
+/// no tool: no build tool is on `PATH` and the Docker binary does not exist. The command hands
+/// that code to the server, prints its hash and exits 0 when the server reports the same hash.
+/// A rail that compiles the source refuses with the typed refusal that says what to install. At
+/// least one rail builds this source with no tool.
+#[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "end-to-end: run with --features e2e")]
+fn a_source_that_a_held_program_runs_builds_with_no_tool() {
+    let mut planned = 0;
+    each_rail(Feature::CustomBuild, |rail| {
+        let mut sandbox = Sandbox::new("build-held-program");
+        let empty = sandbox.work().join("no-tools");
+        std::fs::create_dir_all(&empty).unwrap();
+        sandbox.set("PATH", &empty);
+        sandbox.set("ALLOWIT_DOCKER_BIN", empty.join("docker"));
+        let hash = allowit_sdk::digest(ASKS_ITS_OWNER.as_bytes());
+        let out = sandbox.work().join("wallet.code");
+        let out = out.to_str().unwrap().to_owned();
+        let args = [
+            "--json",
+            "policy",
+            "build",
+            ID,
+            "--ticket",
+            TICKET,
+            "--source-hash",
+            &hash,
+            "--out",
+            &out,
+        ];
+        // The first run learns the code: the server's empty reply names no hash.
+        let (output, requests) = served(
+            &mut sandbox,
+            &args,
+            vec![(200, admission(rail, ASKS_ITS_OWNER)), (200, json!({}))],
+        );
+        let refusal = error(&output);
+        if refusal["error"]["api_code"] == custom_build::code::TOOLCHAIN_MISSING {
+            assert_eq!(code(&output), Some(2), "{}", stderr(&output));
+            assert_eq!(requests.len(), 1, "{}: {requests:?}", rail.network);
+            return;
+        }
+        assert_eq!(code(&output), Some(5), "{}: {refusal}", rail.network);
+        assert_eq!(requests.len(), 2, "{}: {requests:?}", rail.network);
+        let built = std::fs::read(&out).unwrap();
+        let code_hash = custom_build::hex(&custom_build::code_hash(rail.network, &built).unwrap());
+        // The server reports the hash of that code: the build succeeds and prints it.
+        let (output, requests) = served(
+            &mut sandbox,
+            &args,
+            vec![
+                (200, admission(rail, ASKS_ITS_OWNER)),
+                (200, json!({"policyId": ID, "codeHash": code_hash})),
+            ],
+        );
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        assert_eq!(requests.len(), 2, "{}: {requests:?}", rail.network);
+        let printed: Value = serde_json::from_str(&stdout(&output)).unwrap();
+        assert_eq!(printed["codeHash"], code_hash.as_str(), "{printed}");
+        assert_eq!(printed["sourceHash"], hash.as_str(), "{printed}");
+        assert_eq!(std::fs::read(&out).unwrap(), built);
+        // Nothing was compiled in the build folder.
+        assert!(
+            !sandbox.config().join("custom-build").join("tree").exists(),
+            "{}",
+            rail.network
+        );
+        assert!(
+            !stderr(&output).contains("pinned image"),
+            "{}",
+            stderr(&output)
+        );
+        planned += 1;
+    });
+    assert!(planned > 0, "no rail builds the source with no tool");
 }
 
 #[test]

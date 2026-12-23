@@ -471,3 +471,27 @@ fn exec_help_names_only_the_operations_that_rail_show_reports() {
         .collect();
     assert_eq!(named, reported, "--op help: {op_help}");
 }
+
+/// A funding outcome may not hold the policy, so the commands that read an installed wallet
+/// name the outcome of its deployment or last update as their input, never a funding outcome.
+#[test]
+fn installed_wallet_inputs_name_the_deployment_or_update_outcome() {
+    let sandbox = common::Sandbox::new("wallet-input");
+    for command in [
+        &["policy", "update"][..],
+        &["policy", "verify"],
+        &["policy", "params", "show"],
+        &["policy", "export-pair"],
+        &["policy", "pause"],
+        &["policy", "resume"],
+        &["policy", "close"],
+    ] {
+        let mut args = command.to_vec();
+        args.push("--help");
+        let help = sandbox.ok(&args);
+        assert!(
+            help.contains("deployment or") && !help.contains("funding"),
+            "{command:?} help names a funding outcome as its input:\n{help}"
+        );
+    }
+}
