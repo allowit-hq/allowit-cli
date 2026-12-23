@@ -210,8 +210,8 @@ mod tests {
         );
     }
 
-    /// The asset of this test vault has six decimals: its amounts read with the precision
-    /// that the observation states, not with seven.
+    /// A test vault whose asset has six decimals: its amounts read with the precision that the
+    /// observation states, not with seven.
     #[test]
     fn a_vaults_amounts_read_with_the_precision_that_it_states() {
         let seen = json!({
