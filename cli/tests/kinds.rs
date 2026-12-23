@@ -791,12 +791,14 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
         sandbox.ok(&["rail", "trust", "http://127.0.0.1:9", &server]);
         sandbox.ok(&["keys", "generate", "owner"]);
         let document = sandbox.private_file("wallet.json", "{}");
-        // The owner's RPC endpoint: a refusal of the document comes before any read of it.
-        let rpc = Mock::new();
+        // The owner's RPC endpoint: a refusal of the document comes before any read of it. The
+        // hermetic run opens no socket, so only the end-to-end run listens there and counts reads.
+        let rpc = cfg!(feature = "e2e").then(Mock::new);
+        let rpc_url = rpc.as_ref().map_or("http://127.0.0.1:9", |rpc| &rpc.url);
         let step = |verb: &str, extra: &[&str]| {
             let mut args = vec![
                 "--rpc-url",
-                rpc.url.as_str(),
+                rpc_url,
                 "policy",
                 verb,
                 document.to_str().unwrap(),
@@ -862,7 +864,9 @@ fn the_owner_steps_confirm_what_they_do_and_need_no_server() {
                 "{}: {verb}: {text}",
                 rail.network
             );
-            rpc.assert_untouched();
+            if let Some(rpc) = &rpc {
+                rpc.assert_untouched();
+            }
         }
         // The steps take no sign-in origin: no server session exists for them.
         let origin = step("pause", &["--origin", "http://localhost:5173"]);
