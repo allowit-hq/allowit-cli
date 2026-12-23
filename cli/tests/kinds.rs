@@ -935,8 +935,6 @@ fn the_readme_owner_steps_name_both_answers_to_an_applied_step() {
 /// amount out of the owner's account (see the README above), so that question may not tell the owner
 /// that no asset moves.
 #[test]
-#[ignore = "the pinned SDK still holds a rail whose refill question says that no wallet asset moves; \
-            the repin to the rail that names the transfer from the owner's account removes this ignore"]
 fn the_refill_question_does_not_say_that_nothing_moves() {
     every_rail(|rail| {
         let Some(asked) = allowit_sdk::owner::question(
