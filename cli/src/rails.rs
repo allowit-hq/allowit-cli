@@ -520,30 +520,34 @@ impl Rail {
                 },
             );
             crate::flush_stderr(&mut cx.out.stderr);
+            // A payment that the seller settles is handed over again as it is.
+            let seller_settles = r.paid_service.as_ref().is_some_and(|paid| {
+                paid.settled_by == allowit_sdk::paid_service::SettledBy::Seller
+            });
             let out = allowit_sdk::execution::recover(
                 recovery,
                 signer,
                 &server,
                 &root,
                 &r.request_id,
-                r.wait,
+                if seller_settles {
+                    r.wait
+                } else {
+                    std::time::Duration::ZERO
+                },
                 Some(r),
             )?;
-            // The retained recovery takes no RPC endpoint, so it cannot tell a payment that
-            // expired from an open one: `status` reads it on the ledger.
-            if out.status == allowit_sdk::runtime::Status::SubmissionUnknown {
+            // The recovery checks the request and reads its server once. It takes no RPC
+            // endpoint, so it cannot tell a payment that expired from an open one: `status`
+            // reads that on the ledger, and it is the read that waits.
+            use allowit_sdk::runtime::Status;
+            if !seller_settles
+                && matches!(out.status, Status::Submitted | Status::SubmissionUnknown)
+            {
                 let origin = crate::settings::journal::load(&root, &r.request_id)?
                     .and_then(|entry| entry.server_origin);
                 let binding = self.status_binding(cx, wallet.as_deref(), &r.request_id)?;
-                if let Ok(read) = self.status_outcome(
-                    cx,
-                    &r.request_id,
-                    binding,
-                    std::time::Duration::ZERO,
-                    origin.as_deref(),
-                ) {
-                    return Ok(read);
-                }
+                return self.status_outcome(cx, &r.request_id, binding, r.wait, origin.as_deref());
             }
             return Ok((out, payment));
         }
