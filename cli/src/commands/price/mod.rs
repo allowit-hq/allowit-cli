@@ -168,10 +168,16 @@ fn rows(from: &str, to: Option<&str>, seen: &PriceObservation) -> Vec<Vec<String
         ));
     }
     if !vault.executable {
-        out.push(row(
-            "redeemable",
-            "no: the vault cannot redeem these shares now".into(),
-        ));
+        // The quote is of one share unless `--amount` names another figure, so the answer
+        // names the figure: a wallet that holds less can still redeem what it holds.
+        let mut answer = format!(
+            "no for {} shares: the vault cannot redeem that many now",
+            vault.share_text(vault.shares)
+        );
+        if let Some(held) = vault.held.filter(|held| (1..vault.shares).contains(held)) {
+            answer.push_str(&format!("; --amount {held} asks about the position"));
+        }
+        out.push(row("redeemable", answer));
     }
     out.push(seen_at);
     out
@@ -230,10 +236,42 @@ mod tests {
                 "redeem 2.5 shares pay 2.5 USDC",
                 "position 2 shares, worth 2 USDC",
                 "reserves 2 USDC",
-                "redeemable no: the vault cannot redeem these shares now",
+                "redeemable no for 2.5 shares: the vault cannot redeem that many now; --amount 2000000 asks about the position",
                 "seen 1970-01-01T00:00:00Z (state, program P)",
             ]
         );
+    }
+
+    /// A wallet that holds nothing, or as much as the quote, gets no other amount to ask about.
+    #[test]
+    fn a_refused_quote_names_its_amount_and_only_a_smaller_position() {
+        for (held, answer) in [
+            (
+                "100000",
+                "redeemable no for 1 shares: the vault cannot redeem that many now; --amount 100000 asks about the position",
+            ),
+            (
+                "0",
+                "redeemable no for 1 shares: the vault cannot redeem that many now",
+            ),
+            (
+                "1000000",
+                "redeemable no for 1 shares: the vault cannot redeem that many now",
+            ),
+        ] {
+            let seen = json!({
+                "price": "10000000", "depth": "0", "tradeAverage": "0", "trades": 0,
+                "observedAt": 0, "source": "state, program P",
+                "vault": {"asset": "MINT", "assetCode": "USDC", "assetDecimals": 6,
+                    "shareDecimals": 6, "shares": "1000000", "paid": "1000000",
+                    "executable": false, "ledger": 120, "code": "P", "reserves": "110000",
+                    "shareSupply": "110000", "held": held, "heldValue": held}
+            });
+            assert!(
+                text("STATE", None, seen).contains(&answer.to_owned()),
+                "{held}"
+            );
+        }
     }
 
     #[test]
