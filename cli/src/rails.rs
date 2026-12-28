@@ -510,6 +510,7 @@ impl Rail {
             // or the production server, serves only a record without one.
             let server = cx.server_url()?;
             let signer = self.signer(cx)?;
+            let wallet = binding.wallet.clone();
             let payment = self.retained_payment_limits(
                 cx,
                 &Binding {
@@ -528,6 +529,22 @@ impl Rail {
                 r.wait,
                 Some(r),
             )?;
+            // The retained recovery takes no RPC endpoint, so it cannot tell a payment that
+            // expired from an open one: `status` reads it on the ledger.
+            if out.status == allowit_sdk::runtime::Status::SubmissionUnknown {
+                let origin = crate::settings::journal::load(&root, &r.request_id)?
+                    .and_then(|entry| entry.server_origin);
+                let binding = self.status_binding(cx, wallet.as_deref(), &r.request_id)?;
+                if let Ok(read) = self.status_outcome(
+                    cx,
+                    &r.request_id,
+                    binding,
+                    std::time::Duration::ZERO,
+                    origin.as_deref(),
+                ) {
+                    return Ok(read);
+                }
+            }
             return Ok((out, payment));
         }
         let p = binding.profile.ok_or_else(|| {
