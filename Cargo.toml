@@ -11,7 +11,7 @@ repository = "https://github.com/allowit-hq/allowit-cli"
 # SDK registers every vendor plugin and pins one core release, so the CLI
 # never names a vendor crate and Cargo builds one copy of core.
 [workspace.dependencies]
-allowit-sdk = { git = "https://github.com/allowit-hq/allowit-sdk.git", rev = "eb83b1276da1fddb5a26bbae04fede7236593fc3" }
+allowit-sdk = { git = "https://github.com/allowit-hq/allowit-sdk.git", rev = "470a7b4b4925f302e04d09c225c1c7319679e097" }
 
 # Every Allowit workspace uses this profile block, so a shared target directory
 # builds each shared crate once. Release builds keep overflow checks, which the
