@@ -261,27 +261,42 @@ fn pay(
         // The payment was evaluated, whatever its transaction did: the error shows what
         // that cost the owner. A resumed payment names its original request.
         cx.out.credits = lookup.read(&paid_by);
-        let mut error = Error::uncertain(
-            if challenge.settled_by == SettledBy::Seller && outcome.status == Status::Failed {
-                format!(
-                    "the payment authorization of request {paid_by} expired before the seller settled it; nothing was paid. Run the command again with a new request ID"
-                )
-            } else if challenge.settled_by == SettledBy::Seller {
-                // The seller did not settle it, or this client holds no proof of its end yet.
-                format!(
-                    "the payment authorization of request {paid_by} is not settled, and its end is not established: the seller can still settle it until it expires. It is never signed again. Read it with status {paid_by} until that shows a settlement or the expiry, and start no new payment for this resource before then: a new payment beside a settled one pays twice"
-                )
-            } else {
-                format!(
-                    "the payment of request {paid_by} is not confirmed; run the command again with --request-id {paid_by}: it resumes this payment and never pays twice"
-                )
-            },
-        );
+        let mut error = Error::uncertain(unpaid(
+            challenge.settled_by,
+            &outcome.status,
+            &outcome.document,
+            &paid_by,
+        ));
         // A failed transfer paid nothing: the policy or the wallet refused it.
         error.code = exit::execution_status(outcome.status).code();
         return Err(error);
     }
     Ok((outcome.document, payment, paid_by, lookup))
+}
+
+/// What the caller is told of a payment that is not confirmed: whether request `id` can still
+/// pay, or a new request ID is needed.
+fn unpaid(settled_by: SettledBy, status: &Status, document: &Value, id: &str) -> String {
+    let failed = *status == Status::Failed;
+    if settled_by == SettledBy::Seller && failed {
+        format!(
+            "the payment authorization of request {id} expired before the seller settled it; nothing was paid. Run the command again with a new request ID"
+        )
+    } else if settled_by == SettledBy::Seller {
+        // The seller did not settle it, or this client holds no proof of its end yet.
+        format!(
+            "the payment authorization of request {id} is not settled, and its end is not established: the seller can still settle it until it expires. It is never signed again. Read it with status {id} until that shows a settlement or the expiry, and start no new payment for this resource before then: a new payment beside a settled one pays twice"
+        )
+    } else if failed && document["lapsed"] == true {
+        // The server and this client's own ledger read agree that it can no longer land.
+        format!(
+            "the payment of request {id} expired before the network took it; nothing was paid. Run the command again with a new request ID"
+        )
+    } else {
+        format!(
+            "the payment of request {id} is not confirmed; run the command again with --request-id {id}: it resumes this payment and never pays twice"
+        )
+    }
 }
 
 /// The outcome of request `id` as the server reads it from the ledger, within
@@ -575,6 +590,23 @@ pub(crate) fn document(delivered: &Delivered, max_body: Option<usize>) -> Value 
 mod tests {
     use super::*;
     use allowit_sdk::{execution::Quantity, input::asset::AssetDisplay};
+
+    #[test]
+    fn an_expired_payment_asks_for_a_new_request_id_and_an_open_one_for_its_own() {
+        let told = |status, document: Value| unpaid(SettledBy::Payer, &status, &document, "pay-1");
+        let expired = told(Status::Failed, json!({"lapsed": true}));
+        assert!(expired.contains("nothing was paid"), "{expired}");
+        assert!(expired.ends_with("with a new request ID"), "{expired}");
+        // A lapse that the server did not release yet, and an unknown outcome, are read again.
+        for open in [
+            told(Status::Prepared, json!({"lapsed": true})),
+            told(Status::SubmissionUnknown, json!({})),
+            told(Status::Submitted, json!({})),
+        ] {
+            assert!(open.contains("--request-id pay-1"), "{open}");
+            assert!(!open.contains("new request ID"), "{open}");
+        }
+    }
 
     #[test]
     fn a_seller_that_fails_after_the_payment_has_its_own_code() {
